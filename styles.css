@@ -68,6 +68,7 @@ h1, h2, h3, p { margin-top: 0; }
 .hero h1 span { color: var(--purple); }
 .hero-description { max-width: 440px; margin: 14px 0 23px; color: #a9b2c4; font-size: 13px; line-height: 1.8; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 11px; min-height: 42px; padding: 0 17px; border: 0; border-radius: 9px; cursor: pointer; font-size: 12px; font-weight: 700; transition: transform .18s ease, filter .18s ease; }
+.button[hidden] { display: none; }
 .button:hover { filter: brightness(1.1); transform: translateY(-1px); }
 .button:disabled { cursor: wait; opacity: .65; transform: none; }
 .button-primary { background: linear-gradient(115deg, #9d7cff, #7656ea); color: white; box-shadow: 0 6px 18px #815ef338; }

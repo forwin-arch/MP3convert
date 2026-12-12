@@ -4,12 +4,16 @@ const FFMPEG_PACKAGE = "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist
 const FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
 const GEMINI_MODEL = "gemini-3.8-flash";
 const MAX_INLINE_AUDIO_BYTES = 10 * 1024 * 1024;
+const DEFAULT_CAPTURE_SEGMENT_SECONDS = 60;
 const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
 let ffmpegInstance = null;
 let ffmpegLoadPromise = null;
 let ffmpegProgressHandler = null;
 let ffmpegProgressStartedAt = null;
+const mediaElementAudioGraphs = new WeakMap();
+
+export const STREAMING_CAPTURE_THRESHOLD_BYTES = 256 * 1024 * 1024;
 
 async function getFfmpeg() {
   if (ffmpegInstance && ffmpegInstance.loaded) return ffmpegInstance;
@@ -56,6 +60,218 @@ async function getFfmpeg() {
   });
 
   return ffmpegLoadPromise;
+}
+
+function getMediaElementAudioGraph(videoElement) {
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) {
+    throw new Error("이 브라우저는 대용량 영상의 오디오 캡처를 지원하지 않습니다.");
+  }
+
+  let graph = mediaElementAudioGraphs.get(videoElement);
+  if (!graph) {
+    const context = new AudioContextConstructor();
+    const source = context.createMediaElementSource(videoElement);
+    source.connect(context.destination);
+    graph = { context, source };
+    mediaElementAudioGraphs.set(videoElement, graph);
+  }
+
+  const destination = graph.context.createMediaStreamDestination();
+  graph.source.connect(destination);
+  return {
+    context: graph.context,
+    stream: destination.stream,
+    cleanup() {
+      graph.source.disconnect(destination);
+      destination.stream.getTracks().forEach((track) => track.stop());
+    }
+  };
+}
+
+function getAudioRecorderOptions() {
+  const mimeTypes = [
+    "audio/mp4;codecs=mp4a.40.2",
+    "audio/mp4",
+    "audio/webm;codecs=opus",
+    "audio/ogg;codecs=opus",
+    "audio/webm"
+  ];
+  const mimeType = typeof MediaRecorder.isTypeSupported === "function"
+    ? mimeTypes.find((type) => MediaRecorder.isTypeSupported(type))
+    : "";
+  const options = { audioBitsPerSecond: 64_000 };
+  if (mimeType) options.mimeType = mimeType;
+  return options;
+}
+
+function waitForVideoSegment(videoElement, startTime, segmentSeconds, onProgress, segmentNumber) {
+  return new Promise((resolve, reject) => {
+    let lastReportedSecond = -1;
+    let lastAdvancedAt = Date.now();
+    let lastCurrentTime = startTime;
+    const intervalId = window.setInterval(() => {
+      if (videoElement.error) {
+        window.clearInterval(intervalId);
+        reject(new Error("브라우저가 영상 재생 중 오류를 보고했습니다."));
+        return;
+      }
+      if (videoElement.ended) {
+        window.clearInterval(intervalId);
+        resolve();
+        return;
+      }
+      if (videoElement.paused) {
+        window.clearInterval(intervalId);
+        reject(new Error("오디오 캡처 중 영상이 일시 중지됐습니다. 변환 중에는 재생을 멈추지 마세요."));
+        return;
+      }
+
+      const currentTime = videoElement.currentTime;
+      const elapsedSeconds = Math.max(0, currentTime - startTime);
+      if (currentTime > lastCurrentTime + 0.1) {
+        lastCurrentTime = currentTime;
+        lastAdvancedAt = Date.now();
+      } else if (Date.now() - lastAdvancedAt > 60_000) {
+        window.clearInterval(intervalId);
+        reject(new Error("영상 재생이 1분 이상 진행되지 않아 오디오 캡처를 중단했습니다."));
+        return;
+      }
+
+      const reportedSecond = Math.floor(elapsedSeconds);
+      if (reportedSecond !== lastReportedSecond) {
+        lastReportedSecond = reportedSecond;
+        onProgress(
+          `대용량 영상 오디오 캡처 중 · 구간 ${segmentNumber} · ${Math.min(reportedSecond, segmentSeconds)}/${segmentSeconds}초`,
+          null
+        );
+      }
+
+      if (elapsedSeconds >= segmentSeconds) {
+        window.clearInterval(intervalId);
+        resolve();
+      }
+    }, 250);
+  });
+}
+
+export function createVideoAudioCapture(videoElement, {
+  startAtSeconds = 0,
+  segmentSeconds = DEFAULT_CAPTURE_SEGMENT_SECONDS,
+  onProgress = () => {}
+} = {}) {
+  if (typeof MediaRecorder === "undefined") {
+    throw new Error("이 브라우저는 오디오 녹음을 지원하지 않아 대용량 영상을 처리할 수 없습니다.");
+  }
+  if (!videoElement || typeof videoElement.play !== "function") {
+    throw new Error("대용량 영상을 재생할 수 있는 플레이어를 찾지 못했습니다.");
+  }
+
+  const recorderOptions = getAudioRecorderOptions();
+  const audioGraph = getMediaElementAudioGraph(videoElement);
+  const originalCurrentTime = videoElement.currentTime;
+  const wasPaused = videoElement.paused;
+  const startTime = Number.isFinite(startAtSeconds) && startAtSeconds >= 0
+    ? startAtSeconds
+    : 0;
+  const startsAtEnd = Number.isFinite(videoElement.duration)
+    && startTime >= videoElement.duration - 0.05;
+  videoElement.currentTime = startTime;
+
+  let disposed = false;
+  let segmentNumber = 0;
+
+  return {
+    async nextSegment() {
+      if (disposed) throw new Error("오디오 캡처가 이미 종료됐습니다.");
+      if (videoElement.ended || startsAtEnd) return null;
+      if (Number.isFinite(videoElement.duration) && videoElement.currentTime >= videoElement.duration - 0.05) {
+        return null;
+      }
+
+      segmentNumber += 1;
+      const segmentStartTime = videoElement.currentTime;
+      const chunks = [];
+      let recorderError = null;
+      const contextReady = audioGraph.context.resume();
+      const recorder = new MediaRecorder(audioGraph.stream, recorderOptions);
+      const stopped = new Promise((resolve) => {
+        recorder.addEventListener("dataavailable", (event) => {
+          if (event.data.size) chunks.push(event.data);
+        });
+        recorder.addEventListener("error", (event) => {
+          recorderError = event.error || new Error("오디오 녹음에 실패했습니다.");
+        });
+        recorder.addEventListener("stop", resolve, { once: true });
+      });
+
+      recorder.start();
+      try {
+        const playbackReady = videoElement.paused
+          ? videoElement.play()
+          : Promise.resolve();
+        await Promise.all([contextReady, playbackReady]);
+      } catch (error) {
+        if (recorder.state !== "inactive") recorder.stop();
+        await stopped;
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(`대용량 영상 재생을 시작하지 못했습니다: ${detail}`);
+      }
+
+      try {
+        await waitForVideoSegment(
+          videoElement,
+          segmentStartTime,
+          segmentSeconds,
+          onProgress,
+          segmentNumber
+        );
+      } catch (error) {
+        videoElement.pause();
+        if (recorder.state !== "inactive") recorder.stop();
+        await stopped;
+        throw error;
+      }
+      videoElement.pause();
+      if (recorder.state !== "inactive") recorder.stop();
+      await stopped;
+      if (recorderError) throw recorderError;
+
+      const audioBlob = new Blob(chunks, {
+        type: recorder.mimeType || recorderOptions.mimeType || "audio/webm"
+      });
+      if (!audioBlob.size) {
+        throw new Error("이 영상에서 오디오를 캡처하지 못했습니다. 영상에 지원되는 오디오 트랙이 있는지 확인해 주세요.");
+      }
+      if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
+        throw new Error("녹음된 오디오 구간이 10MB를 넘었습니다. 더 짧은 오디오 구간으로 다시 시도해 주세요.");
+      }
+
+      return {
+        audioBlob,
+        startTime: segmentStartTime,
+        endTime: videoElement.currentTime
+      };
+    },
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      videoElement.pause();
+      try {
+        videoElement.currentTime = originalCurrentTime;
+      } catch (error) {
+        console.warn("영상 재생 위치 복원 실패:", error);
+      }
+      audioGraph.cleanup();
+      if (!wasPaused) {
+        try {
+          await videoElement.play();
+        } catch (error) {
+          console.warn("변환 후 영상 재생 복원 실패:", error);
+        }
+      }
+    }
+  };
 }
 
 export async function extractMp3(videoFile, onProgress = () => {}) {
@@ -204,7 +420,7 @@ function getResponseText(payload) {
 
 async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, onProgress, onLanguageDetected, onUsage) {
   if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
-    throw new Error("Gemini 직접 전송은 MP3 10MB 이하만 지원합니다. 영상을 짧은 구간으로 나눠 다시 시도해 주세요.");
+    throw new Error("Gemini 인라인 전송은 오디오 10MB 이하만 지원합니다. 더 짧은 오디오 구간으로 나눠 다시 시도해 주세요.");
   }
 
   const requestedLanguage = requestedLanguageCode === "auto"
@@ -235,7 +451,7 @@ async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, on
           },
           {
             inlineData: {
-              mimeType: "audio/mp3",
+              mimeType: audioBlob.type.split(";")[0] || "audio/mpeg",
               data: await blobToBase64(audioBlob)
             }
           }
@@ -279,7 +495,7 @@ async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, on
   };
 }
 
-export async function transcribeMp3(audioBlob, {
+export async function transcribeAudio(audioBlob, {
   apiKey,
   languageCode,
   onProgress = () => {},
