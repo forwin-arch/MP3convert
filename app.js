@@ -626,7 +626,14 @@ async function runSubtitleGeneration(id) {
     if (transcription) {
       reportConversionProgress(entry, "저장된 원어 인식 결과를 불러오는 중...", null);
     } else {
-      audioBlob = await extractMp3(entry.file, (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds));
+      const permission = await entry.directoryHandle.queryPermission({ mode: "readwrite" });
+      if (permission !== "granted") {
+        const requestedPermission = await entry.directoryHandle.requestPermission({ mode: "readwrite" });
+        if (requestedPermission !== "granted") {
+          throw new Error("영상 파일과 자막을 처리하려면 영상 폴더의 읽기·쓰기 권한이 필요합니다.");
+        }
+      }
+      audioBlob = await extractMp3(entry.fileHandle, (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds));
       transcription = await transcribeMp3(audioBlob, {
         apiKey,
         languageCode: transcriptionLanguage.value,
