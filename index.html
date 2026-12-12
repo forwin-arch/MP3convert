@@ -85,13 +85,17 @@
 
         <div class="media-layout">
           <div class="library-panel panel">
-            <label class="upload-zone" for="video-input">
-              <span class="upload-icon" aria-hidden="true">＋</span>
-              <strong>영상 파일을 선택하거나 놓아주세요</strong>
-              <span>MP4 · MOV · WebM · AVI 등</span>
-              <small>파일은 이 브라우저에서만 열립니다.</small>
-              <input id="video-input" type="file" accept="video/*,.avi,.mkv" multiple>
-            </label>
+            <div class="library-inputs">
+              <label class="upload-zone" for="video-input">
+                <span class="upload-icon" aria-hidden="true">＋</span>
+                <strong>영상 파일을 선택하거나 놓아주세요</strong>
+                <span>MP4 · MOV · WebM · AVI 등</span>
+                <small>파일은 이 브라우저에서만 열립니다.</small>
+                <input id="video-input" type="file" accept="video/*,.avi,.mkv" multiple>
+              </label>
+              <button id="video-folder-button" class="button button-secondary folder-picker" type="button" hidden>영상 폴더 열기 · SRT를 같은 폴더에 저장</button>
+              <p id="folder-save-status" class="folder-save-status" role="status">폴더를 열어 불러오면 생성한 SRT를 영상과 같은 폴더에 저장합니다. 파일만 선택하면 SRT를 다운로드해 직접 저장할 수 있습니다.</p>
+            </div>
             <div class="list-heading"><strong>최근 영상</strong><span>이 기기에만 표시</span></div>
             <div id="video-list" class="video-list">
               <div class="empty-state">아직 영상이 없어요. 위에서 파일을 열어보세요.</div>
@@ -131,7 +135,7 @@
                 </label>
               </div>
             </div>
-            <p id="conversion-note" class="conversion-note">첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. 영상과 음성은 서버로 전송하지 않습니다.</p>
+            <p id="conversion-note" class="conversion-note">첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. MP3는 브라우저에서 변환 중에만 임시 사용하고 작업 후 정리합니다. Whisper는 구간별 진행률과 예상 남은 시간을 표시하며, 영상과 음성은 서버로 전송하지 않습니다.</p>
             <div class="video-stage">
               <video id="video-player" controls playsinline preload="metadata">
                 브라우저가 HTML 영상 재생을 지원하지 않습니다.
@@ -144,7 +148,6 @@
             <div class="player-footer">
               <span id="subtitle-status" class="status-text">자막이 없는 영상은 번역 테스트를 할 수 있어요.</span>
               <div class="player-actions">
-                <a id="mp3-download" class="download-link" hidden>MP3 저장</a>
                 <a id="srt-download" class="download-link" hidden>SRT 저장</a>
               <label class="button button-secondary file-button" for="subtitle-input">자막 파일 불러오기
                 <input id="subtitle-input" type="file" accept=".srt,.vtt,text/vtt" disabled>

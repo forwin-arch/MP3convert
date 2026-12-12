@@ -105,6 +105,7 @@ h1, h2, h3, p { margin-top: 0; }
 .panel { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
 .media-layout { display: grid; grid-template-columns: minmax(260px, .75fr) minmax(0, 1.25fr); gap: 15px; }
 .library-panel { padding: 16px; }
+.library-inputs { display: grid; gap: 8px; }
 .upload-zone { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 153px; padding: 17px; border: 1px dashed #454567; border-radius: 11px; background: #1d2134; cursor: pointer; text-align: center; transition: border-color .2s, background .2s; }
 .upload-zone:hover, .upload-zone.dragging { border-color: var(--purple); background: #24233e; }
 .upload-icon { display: grid; width: 32px; height: 32px; place-items: center; margin-bottom: 9px; border-radius: 10px; background: #342d51; color: #c2b4ff; font-size: 22px; }
@@ -112,6 +113,8 @@ h1, h2, h3, p { margin-top: 0; }
 .upload-zone > span:not(.upload-icon) { margin-top: 7px; color: #a0abc0; font-size: 10px; }
 .upload-zone small { margin-top: 7px; color: #707e96; font-size: 9px; }
 .upload-zone input, .file-button input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+.folder-picker { width: 100%; min-height: 36px; padding: 0 9px; font-size: 9px; }
+.folder-save-status { margin: 0; color: #808da2; font-size: 9px; line-height: 1.6; }
 .list-heading { display: flex; justify-content: space-between; margin: 19px 0 9px; }
 .list-heading strong { font-size: 11px; }
 .list-heading span { color: #748198; font-size: 9px; }
@@ -225,7 +228,7 @@ select:disabled { color: #778398; }
   .metric-card strong { font-size: 10px; }
   .media-layout { grid-template-columns: 1fr; }
   .library-panel { display: grid; grid-template-columns: minmax(200px, .8fr) minmax(220px, 1fr); align-items: start; gap: 0 14px; }
-  .upload-zone { grid-row: span 2; }
+  .library-inputs { grid-row: span 2; }
   .list-heading { margin-top: 0; }
   .video-list { max-height: 180px; }
   .translator-layout { grid-template-columns: 1fr; }

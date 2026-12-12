@@ -8,6 +8,7 @@ let ffmpegLoadPromise = null;
 let transcriber = null;
 let transcriberLoadPromise = null;
 let ffmpegProgressHandler = null;
+let ffmpegProgressStartedAt = null;
 
 async function getFfmpeg() {
   if (ffmpegInstance && ffmpegInstance.loaded) return ffmpegInstance;
@@ -25,7 +26,14 @@ async function getFfmpeg() {
     const ffmpeg = new FFmpeg();
     ffmpeg.on("progress", ({ progress }) => {
       if (ffmpegProgressHandler && Number.isFinite(progress)) {
-        ffmpegProgressHandler(`MP3 추출 중 ${Math.round(progress * 100)}%`);
+        const normalizedProgress = Math.min(1, Math.max(0, progress));
+        const elapsedSeconds = ffmpegProgressStartedAt
+          ? (performance.now() - ffmpegProgressStartedAt) / 1000
+          : 0;
+        const etaSeconds = normalizedProgress > 0 && normalizedProgress < 1
+          ? Math.ceil(elapsedSeconds * (1 - normalizedProgress) / normalizedProgress)
+          : null;
+        ffmpegProgressHandler(`MP3 추출 중 ${Math.round(normalizedProgress * 100)}%`, etaSeconds);
       }
     });
 
@@ -57,9 +65,10 @@ export async function extractMp3(videoFile, onProgress = () => {}) {
   ffmpegProgressHandler = onProgress;
 
   try {
-    onProgress("영상 파일을 로컬에서 읽는 중...");
+    onProgress("영상 파일을 로컬에서 읽는 중...", null);
     await ffmpeg.writeFile(inputPath, new Uint8Array(await videoFile.arrayBuffer()));
-    onProgress("영상에서 MP3 음성을 추출하는 중...");
+    onProgress("영상에서 MP3 음성을 추출하는 중...", null);
+    ffmpegProgressStartedAt = performance.now();
     const exitCode = await ffmpeg.exec([
       "-i", inputPath,
       "-vn",
@@ -75,6 +84,7 @@ export async function extractMp3(videoFile, onProgress = () => {}) {
     return new Blob([audioBytes], { type: "audio/mpeg" });
   } finally {
     ffmpegProgressHandler = null;
+    ffmpegProgressStartedAt = null;
     for (const path of [inputPath, outputPath]) {
       try {
         await ffmpeg.deleteFile(path);
@@ -98,9 +108,9 @@ async function getWhisper(onProgress) {
       dtype: "q8",
       progress_callback: (detail) => {
         if (detail.status === "progress" && Number.isFinite(detail.progress)) {
-          onProgress(`Whisper 모델 다운로드 ${Math.round(detail.progress)}%`);
+          onProgress(`Whisper 모델 다운로드 ${Math.round(detail.progress)}%`, null);
         } else if (detail.status === "done") {
-          onProgress("Whisper 모델 준비 완료");
+          onProgress("Whisper 모델 준비 완료", null);
         }
       }
     });
@@ -137,6 +147,10 @@ function chunksToSrt(chunks) {
     }))
     .filter((cue) => cue.text);
 
+  return cuesToSrt(cues);
+}
+
+function cuesToSrt(cues) {
   if (!cues.length) throw new Error("음성에서 자막 문장을 찾지 못했습니다.");
 
   return cues.map((cue, index) => {
@@ -148,20 +162,97 @@ function chunksToSrt(chunks) {
 
 async function transcribeWithWhisper(audioBlob, language, onProgress) {
   const model = await getWhisper(onProgress);
-  const audioURL = URL.createObjectURL(audioBlob);
+  const audioContext = new AudioContext({ sampleRate: 16000 });
   try {
-    onProgress("Whisper가 음성을 자막으로 변환하는 중...");
-    const result = await model(audioURL, {
-      language,
-      task: "transcribe",
-      return_timestamps: true,
-      chunk_length_s: 30,
-      stride_length_s: 5
-    });
-    return chunksToSrt(result.chunks);
+    onProgress("Whisper가 음성 길이를 확인하는 중...", null);
+    const audioBuffer = await audioContext.decodeAudioData(await audioBlob.arrayBuffer());
+    const sourceSamples = audioBuffer.getChannelData(0);
+    const sampleRate = audioBuffer.sampleRate;
+    const targetSampleRate = 16000;
+    const samples = sampleRate === targetSampleRate
+      ? sourceSamples
+      : resampleAudio(sourceSamples, sampleRate, targetSampleRate);
+    const duration = samples.length / targetSampleRate;
+    if (!duration) throw new Error("추출된 MP3에서 음성을 읽지 못했습니다.");
+
+    const windowSeconds = 30;
+    const stepSeconds = 20;
+    const overlapSeconds = (windowSeconds - stepSeconds) / 2;
+    const windows = [];
+    for (let start = 0; start < duration;) {
+      const end = Math.min(start + windowSeconds, duration);
+      windows.push({ start, end });
+      if (end >= duration) break;
+      start += stepSeconds;
+    }
+
+    const cues = [];
+    const recentRates = [];
+    for (let index = 0; index < windows.length; index += 1) {
+      const window = windows[index];
+      onProgress(`Whisper 자막 인식 ${index + 1}/${windows.length} 구간 처리 중...`);
+      const startedAt = performance.now();
+      const result = await model(
+        samples.subarray(
+          Math.floor(window.start * targetSampleRate),
+          Math.floor(window.end * targetSampleRate)
+        ),
+        {
+          language,
+          task: "transcribe",
+          return_timestamps: true
+        }
+      );
+      const processingSeconds = Math.max((performance.now() - startedAt) / 1000, 0.1);
+      recentRates.push(processingSeconds / (window.end - window.start));
+      if (recentRates.length > 3) recentRates.shift();
+
+      const keepFrom = window.start === 0 ? 0 : window.start + overlapSeconds;
+      const keepUntil = window.end < duration ? window.end - overlapSeconds : duration;
+      for (const chunk of result.chunks || []) {
+        const text = String(chunk.text || "").trim();
+        const start = Number(chunk.timestamp && chunk.timestamp[0]);
+        const end = Number(chunk.timestamp && chunk.timestamp[1]);
+        if (!text || !Number.isFinite(start)) continue;
+        const cueEnd = Number.isFinite(end) && end > start ? end : start + 3;
+        const absoluteStart = window.start + start;
+        const absoluteEnd = window.start + cueEnd;
+        const midpoint = (absoluteStart + absoluteEnd) / 2;
+        if (midpoint >= keepFrom && midpoint < keepUntil) {
+          cues.push({ text, start: absoluteStart, end: absoluteEnd });
+        }
+      }
+
+      const remainingAudioSeconds = windows
+        .slice(index + 1)
+        .reduce((total, nextWindow) => total + nextWindow.end - nextWindow.start, 0);
+      const averageRate = recentRates.reduce((total, rate) => total + rate, 0) / recentRates.length;
+      const remainingSeconds = Math.ceil(averageRate * remainingAudioSeconds);
+      const percent = Math.round(((index + 1) / windows.length) * 100);
+      onProgress(
+        `Whisper 자막 인식 ${index + 1}/${windows.length} 구간 (${percent}%)`,
+        remainingAudioSeconds ? remainingSeconds : 0
+      );
+    }
+
+    return cuesToSrt(cues);
   } finally {
-    URL.revokeObjectURL(audioURL);
+    await audioContext.close();
   }
+}
+
+function resampleAudio(samples, sourceRate, targetRate) {
+  const outputLength = Math.ceil(samples.length * targetRate / sourceRate);
+  const output = new Float32Array(outputLength);
+  const ratio = sourceRate / targetRate;
+  for (let index = 0; index < outputLength; index += 1) {
+    const position = index * ratio;
+    const left = Math.floor(position);
+    const right = Math.min(left + 1, samples.length - 1);
+    const fraction = position - left;
+    output[index] = samples[left] * (1 - fraction) + samples[right] * fraction;
+  }
+  return output;
 }
 
 async function blobToBase64(blob) {
@@ -187,7 +278,7 @@ async function transcribeWithGemini(audioBlob, apiKey, language, onProgress) {
     throw new Error("Gemini 직접 전송은 MP3 10MB 이하만 지원합니다. 더 긴 영상은 Whisper 로컬 실행을 선택해 주세요.");
   }
 
-  onProgress("MP3 음성을 Gemini로 전송해 자막을 생성하는 중...");
+  onProgress("MP3 음성을 Gemini로 전송해 자막을 생성하는 중...", null);
   const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent", {
     method: "POST",
     headers: {
