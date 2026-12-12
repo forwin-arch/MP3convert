@@ -3,7 +3,7 @@ import { getLanguageByCode } from "./language-catalog.js";
 const FFMPEG_PACKAGE = "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/";
 const FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
 const GEMINI_MODEL = "gemini-3.8-flash";
-const MAX_INLINE_AUDIO_BYTES = 10 * 1024 * 1024;
+export const MAX_INLINE_AUDIO_BYTES = 10 * 1024 * 1024;
 const DEFAULT_CAPTURE_SEGMENT_SECONDS = 60;
 const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -12,6 +12,8 @@ let ffmpegLoadPromise = null;
 let ffmpegProgressHandler = null;
 let ffmpegProgressStartedAt = null;
 const mediaElementAudioGraphs = new WeakMap();
+
+export const STREAMING_CAPTURE_THRESHOLD_BYTES = 256 * 1024 * 1024;
 
 async function getFfmpeg() {
   if (ffmpegInstance && ffmpegInstance.loaded) return ffmpegInstance;
@@ -156,7 +158,7 @@ function waitForVideoSegment(videoElement, startTime, segmentSeconds, onProgress
 export function createVideoAudioCapture(videoElement, {
   startAtSeconds = 0,
   segmentSeconds = DEFAULT_CAPTURE_SEGMENT_SECONDS,
-  restorePosition = true,
+  pauseBetweenSegments = true,
   onProgress = () => {}
 } = {}) {
   if (typeof MediaRecorder === "undefined") {
@@ -234,7 +236,8 @@ export function createVideoAudioCapture(videoElement, {
         await stopped;
         throw error;
       }
-      videoElement.pause();
+      if (pauseBetweenSegments) videoElement.pause();
+      const segmentEndTime = videoElement.currentTime;
       if (recorder.state !== "inactive") recorder.stop();
       await stopped;
       if (recorderError) throw recorderError;
@@ -252,19 +255,17 @@ export function createVideoAudioCapture(videoElement, {
       return {
         audioBlob,
         startTime: segmentStartTime,
-        endTime: videoElement.currentTime
+        endTime: segmentEndTime
       };
     },
     async dispose() {
       if (disposed) return;
       disposed = true;
       videoElement.pause();
-      if (restorePosition) {
-        try {
-          videoElement.currentTime = originalCurrentTime;
-        } catch (error) {
-          console.warn("영상 재생 위치 복원 실패:", error);
-        }
+      try {
+        videoElement.currentTime = originalCurrentTime;
+      } catch (error) {
+        console.warn("영상 재생 위치 복원 실패:", error);
       }
       audioGraph.cleanup();
       if (shouldResumePlayback && !videoElement.ended) {
