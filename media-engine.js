@@ -59,23 +59,19 @@ async function getFfmpeg() {
 }
 
 export async function extractMp3(videoFile, onProgress = () => {}) {
-  const ffmpeg = await getFfmpeg();
   const suffix = crypto.randomUUID();
   const inputPath = `source-${suffix}.video`;
   const outputPath = `audio-${suffix}.mp3`;
   ffmpegProgressHandler = onProgress;
+  let ffmpeg;
 
   try {
     onProgress("영상 파일을 로컬에서 읽는 중...", null);
-    let videoBytes;
-    try {
-      if (!videoFile || typeof videoFile.arrayBuffer !== "function") {
-        throw new Error("영상 파일 참조를 확인할 수 없습니다.");
-      }
-      videoBytes = new Uint8Array(await videoFile.arrayBuffer());
-    } catch (error) {
-      throw new Error(`영상 파일을 읽지 못했습니다. 파일을 다시 선택하고, OneDrive 등 클라우드 파일이면 기기에 내려받아 주세요. (${error.message})`);
-    }
+    const [loadedFfmpeg, videoBytes] = await Promise.all([
+      getFfmpeg(),
+      readVideoBytes(videoFile)
+    ]);
+    ffmpeg = loadedFfmpeg;
     await ffmpeg.writeFile(inputPath, videoBytes);
     onProgress("영상에서 MP3 음성을 추출하는 중...", null);
     ffmpegProgressStartedAt = performance.now();
@@ -95,13 +91,27 @@ export async function extractMp3(videoFile, onProgress = () => {}) {
   } finally {
     ffmpegProgressHandler = null;
     ffmpegProgressStartedAt = null;
-    for (const path of [inputPath, outputPath]) {
-      try {
-        await ffmpeg.deleteFile(path);
-      } catch (error) {
-        console.warn(`FFmpeg 임시 파일 정리 실패 (${path}):`, error);
+    if (ffmpeg) {
+      for (const path of [inputPath, outputPath]) {
+        try {
+          await ffmpeg.deleteFile(path);
+        } catch (error) {
+          console.warn(`FFmpeg 임시 파일 정리 실패 (${path}):`, error);
+        }
       }
     }
+  }
+}
+
+async function readVideoBytes(videoFile) {
+  try {
+    if (!videoFile || typeof videoFile.arrayBuffer !== "function") {
+      throw new Error("영상 파일 참조를 확인할 수 없습니다.");
+    }
+    return new Uint8Array(await videoFile.arrayBuffer());
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`영상 파일을 읽지 못했습니다. 파일을 다시 선택하고, OneDrive 등 클라우드 파일이면 기기에 내려받아 주세요. (${detail})`);
   }
 }
 
