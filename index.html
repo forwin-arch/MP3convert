@@ -181,9 +181,9 @@
               <span id="translation-provider-note" class="provider-note">AI를 선택하면 필요한 설정이 표시됩니다.</span>
             </div>
             <div class="translator-controls">
-              <label>원본 언어
-                <select id="source-language">
-                  <option value="자동 감지">자동 감지</option>
+              <label for="source-language">원본 언어
+                <select id="source-language" required>
+                  <option value="" selected disabled>원본 언어 선택</option>
                   <option value="영어">영어</option>
                   <option value="한국어">한국어</option>
                   <option value="일본어">일본어</option>
@@ -191,8 +191,9 @@
                 </select>
               </label>
               <span class="swap-icon" aria-hidden="true">→</span>
-              <label>번역 언어
-                <select id="target-language">
+              <label for="target-language">번역 언어
+                <select id="target-language" required>
+                  <option value="" selected disabled>번역 언어 선택</option>
                   <option value="한국어">한국어</option>
                   <option value="영어">영어</option>
                   <option value="일본어">일본어</option>
@@ -200,6 +201,7 @@
                 </select>
               </label>
             </div>
+            <p class="language-selection-note">자동 감지를 사용하지 않습니다. 원본과 번역 언어를 직접 확인해 선택해 주세요.</p>
             <div class="translation-columns">
               <label class="text-field">번역할 문장 또는 SRT
                 <textarea id="source-text" rows="8" maxlength="12000" spellcheck="false">Hello, everyone. Welcome back.

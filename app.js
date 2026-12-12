@@ -14,6 +14,8 @@ const playerMessage = document.querySelector("#player-message");
 const videoCount = document.querySelector("#video-count");
 const sourceText = document.querySelector("#source-text");
 const translatedText = document.querySelector("#translated-text");
+const sourceLanguageSelect = document.querySelector("#source-language");
+const targetLanguageSelect = document.querySelector("#target-language");
 const apiKeyInput = document.querySelector("#api-key");
 const translateButton = document.querySelector("#translate-button");
 const translationStatus = document.querySelector("#translation-status");
@@ -33,17 +35,7 @@ let playerObjectUrl = null;
 let activeTrackUrl = null;
 let conversionInProgress = false;
 let conversionTimer = null;
-
-const systemLanguageTargets = {
-  ko: "한국어",
-  en: "영어",
-  ja: "일본어",
-  zh: "중국어 간체"
-};
-const preferredTarget = systemLanguageTargets[navigator.language.split("-")[0].toLowerCase()];
-if (preferredTarget) {
-  document.querySelector("#target-language").value = preferredTarget;
-}
+let translationInProgress = false;
 
 const transcriptionLanguageByLocale = {
   ko: "ko",
@@ -549,14 +541,45 @@ transcriptionProvider.addEventListener("change", () => {
 translationProvider.addEventListener("change", () => {
   const isGemini = translationProvider.value === "gemini";
   translationApiKeyRow.hidden = !isGemini;
-  translateButton.disabled = !isGemini;
   if (!isGemini) apiKeyInput.value = "";
   translationProviderNote.textContent = isGemini
     ? "테스트 키는 저장되지 않고 Google에 직접 전송됩니다."
     : translationProvider.value
       ? "이 데모에서 실제 연결된 텍스트 번역기는 Gemini뿐입니다."
       : "AI를 선택하면 필요한 설정이 표시됩니다.";
+  updateTranslationSelection();
 });
+
+function updateTranslationButton() {
+  const sourceLanguage = sourceLanguageSelect.value;
+  const targetLanguage = targetLanguageSelect.value;
+  const languagesSelected = Boolean(sourceLanguage && targetLanguage);
+  translateButton.disabled = translationInProgress
+    || translationProvider.value !== "gemini"
+    || !languagesSelected
+    || sourceLanguage === targetLanguage;
+}
+
+function updateTranslationSelection() {
+  updateTranslationButton();
+  if (translationInProgress) return;
+
+  const sourceLanguage = sourceLanguageSelect.value;
+  const targetLanguage = targetLanguageSelect.value;
+  const languagesSelected = Boolean(sourceLanguage && targetLanguage);
+  if (translationProvider.value !== "gemini") {
+    translationStatus.textContent = "번역 AI를 선택해 주세요.";
+  } else if (!languagesSelected) {
+    translationStatus.textContent = "원본 언어와 번역 언어를 모두 선택해 주세요.";
+  } else if (sourceLanguage === targetLanguage) {
+    translationStatus.textContent = "원본 언어와 다른 번역 언어를 선택해 주세요.";
+  } else {
+    translationStatus.textContent = `${sourceLanguage} → ${targetLanguage} 번역으로 선택되었습니다.`;
+  }
+}
+
+sourceLanguageSelect.addEventListener("change", updateTranslationSelection);
+targetLanguageSelect.addEventListener("change", updateTranslationSelection);
 
 sourceText.addEventListener("input", () => {
   characterCount.textContent = sourceText.value.length.toLocaleString("ko-KR");
@@ -573,6 +596,18 @@ translateButton.addEventListener("click", async () => {
     translationStatus.textContent = "먼저 Gemini Flash-Lite를 선택해 주세요.";
     return;
   }
+  const sourceLanguage = sourceLanguageSelect.value;
+  const targetLanguage = targetLanguageSelect.value;
+  if (!sourceLanguage || !targetLanguage) {
+    translationStatus.textContent = "번역 전에 원본 언어와 번역 언어를 모두 선택해 주세요.";
+    (sourceLanguage ? targetLanguageSelect : sourceLanguageSelect).focus();
+    return;
+  }
+  if (sourceLanguage === targetLanguage) {
+    translationStatus.textContent = "원본 언어와 다른 번역 언어를 선택해 주세요.";
+    targetLanguageSelect.focus();
+    return;
+  }
   const apiKey = apiKeyInput.value.trim();
   const text = sourceText.value.trim();
   if (!apiKey) {
@@ -586,13 +621,12 @@ translateButton.addEventListener("click", async () => {
     return;
   }
 
-  translateButton.disabled = true;
+  translationInProgress = true;
+  updateTranslationButton();
   translateButton.textContent = "번역 중…";
   translationStatus.textContent = "Google Gemini에 번역을 요청하고 있어요.";
   translatedText.value = "";
 
-  const sourceLanguage = document.querySelector("#source-language").value;
-  const targetLanguage = document.querySelector("#target-language").value;
   const instruction = [
     `Translate the following subtitle text into ${targetLanguage}.`,
     `The source language is ${sourceLanguage}.`,
@@ -630,7 +664,8 @@ translateButton.addEventListener("click", async () => {
   } catch (error) {
     translationStatus.textContent = `번역 요청 실패: ${error.message}`;
   } finally {
-    translateButton.disabled = false;
     translateButton.innerHTML = '번역 테스트 <span aria-hidden="true">↗</span>';
+    translationInProgress = false;
+    updateTranslationButton();
   }
 });
