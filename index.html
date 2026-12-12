@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101522">
+  <meta name="description" content="영상 재생과 자막 번역을 한 곳에서 테스트하는 모바일 우선 자막 작업실">
+  <title>Subly — 영상 자막 작업실</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="주 메뉴">
+      <a class="brand" href="#top" aria-label="Subly 홈">
+        <span class="brand-mark">S</span>
+        <span>subly<span class="brand-period">.</span></span>
+      </a>
+      <p class="nav-caption">WORKSPACE</p>
+      <nav class="main-nav">
+        <a class="nav-link active" href="#workspace"><span aria-hidden="true">▦</span> 작업실</a>
+        <a class="nav-link" href="#library"><span aria-hidden="true">▤</span> 내 영상</a>
+        <a class="nav-link" href="#translation-lab"><span aria-hidden="true">文</span> 번역 테스트</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="credit-card">
+          <span class="credit-label">예상 이용 요금</span>
+          <strong>1시간 <span>₩1,000</span></strong>
+          <small>가격 검토용 · 결제 미연동</small>
+        </div>
+        <p class="sidebar-note">브라우저 데모<br>영상은 기기 밖으로 전송되지 않습니다.</p>
+      </div>
+    </aside>
+
+    <main id="top" class="main-content">
+      <header class="topbar">
+        <div class="mobile-brand"><span class="brand-mark">S</span> subly<span class="brand-period">.</span></div>
+        <div class="topbar-spacer"></div>
+        <span class="demo-pill"><span></span> 프로토타입</span>
+        <a class="topbar-link" href="#how-it-works">서비스 안내</a>
+      </header>
+
+      <section id="workspace" class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">VIDEO · SUBTITLE · TRANSLATE</p>
+          <h1>영상의 언어 장벽을<br><span>가볍게 넘어요.</span></h1>
+          <p class="hero-description">영상 파일을 열고, 자막을 불러오고, 번역 품질을 직접 테스트해 보세요.</p>
+          <a class="button button-primary" href="#library">영상 열기 <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="art-glow"></div>
+          <div class="art-frame">
+            <div class="art-play">▶</div>
+            <div class="art-caption">오늘의 장면을<br><b>내 언어로</b></div>
+            <div class="art-timeline"><i></i></div>
+          </div>
+          <span class="art-chip chip-one">字幕</span>
+          <span class="art-chip chip-two">Aa → 가</span>
+        </div>
+      </section>
+
+      <section class="metric-row" aria-label="서비스 요약">
+        <article class="metric-card">
+          <span class="metric-icon purple" aria-hidden="true">◷</span>
+          <div><small>기준 요금</small><strong>₩1,000 <em>/ 영상 1시간</em></strong></div>
+        </article>
+        <article class="metric-card">
+          <span class="metric-icon green" aria-hidden="true">◎</span>
+          <div><small>재생 방식</small><strong>기기 안에서 재생</strong></div>
+        </article>
+        <article class="metric-card">
+          <span class="metric-icon orange" aria-hidden="true">文</span>
+          <div><small>번역 테스트</small><strong>Gemini Flash-Lite 연결</strong></div>
+        </article>
+      </section>
+
+      <section id="library" class="section-block">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">YOUR LIBRARY</p>
+            <h2>내 영상</h2>
+          </div>
+          <span id="video-count" class="count-label">0개</span>
+        </div>
+
+        <div class="media-layout">
+          <div class="library-panel panel">
+            <label class="upload-zone" for="video-input">
+              <span class="upload-icon" aria-hidden="true">＋</span>
+              <strong>영상 파일을 선택하거나 놓아주세요</strong>
+              <span>MP4 · MOV · WebM · AVI 등</span>
+              <small>파일은 이 브라우저에서만 열립니다.</small>
+              <input id="video-input" type="file" accept="video/*,.avi,.mkv" multiple>
+            </label>
+            <div class="list-heading"><strong>최근 영상</strong><span>이 기기에만 표시</span></div>
+            <div id="video-list" class="video-list">
+              <div class="empty-state">아직 영상이 없어요. 위에서 파일을 열어보세요.</div>
+            </div>
+          </div>
+
+          <div class="player-panel panel">
+            <div class="player-heading">
+              <div>
+                <span class="player-kicker">NOW PLAYING</span>
+                <strong id="active-video-name">영상 선택 대기 중</strong>
+              </div>
+              <label class="subtitle-select-label" for="subtitle-select">자막
+                <select id="subtitle-select" disabled>
+                  <option value="">자막 없음</option>
+                </select>
+              </label>
+            </div>
+            <div class="video-stage">
+              <video id="video-player" controls playsinline preload="metadata">
+                브라우저가 HTML 영상 재생을 지원하지 않습니다.
+              </video>
+              <div id="player-placeholder" class="player-placeholder">
+                <span class="placeholder-play">▶</span>
+                <span>영상을 선택하면 여기에 재생돼요</span>
+              </div>
+            </div>
+            <div class="player-footer">
+              <span id="subtitle-status" class="status-text">자막이 없는 영상은 번역 테스트를 할 수 있어요.</span>
+              <label class="button button-secondary file-button" for="subtitle-input">자막 추가
+                <input id="subtitle-input" type="file" accept=".srt,.vtt,text/vtt" disabled>
+              </label>
+            </div>
+            <p id="player-message" class="inline-message" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="translation-lab" class="section-block">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TRANSLATION LAB</p>
+            <h2>번역 품질 테스트</h2>
+          </div>
+          <span class="beta-label">Gemini Flash-Lite · 개인 키 테스트</span>
+        </div>
+        <div class="translator-layout">
+          <div class="translator-panel panel">
+            <div class="translator-controls">
+              <label>원본 언어
+                <select id="source-language">
+                  <option value="자동 감지">자동 감지</option>
+                  <option value="영어">영어</option>
+                  <option value="한국어">한국어</option>
+                  <option value="일본어">일본어</option>
+                  <option value="중국어 간체">중국어 간체</option>
+                </select>
+              </label>
+              <span class="swap-icon" aria-hidden="true">→</span>
+              <label>번역 언어
+                <select id="target-language">
+                  <option value="한국어">한국어</option>
+                  <option value="영어">영어</option>
+                  <option value="일본어">일본어</option>
+                  <option value="중국어 간체">중국어 간체</option>
+                </select>
+              </label>
+            </div>
+            <div class="translation-columns">
+              <label class="text-field">번역할 문장 또는 SRT
+                <textarea id="source-text" rows="8" maxlength="12000" spellcheck="false">Hello, everyone. Welcome back.
+The game starts in ten minutes.
+Please take your seats.</textarea>
+                <span class="field-hint"><span id="character-count">0</span> / 12,000자 · SRT 타임코드를 함께 붙여넣을 수 있어요.</span>
+              </label>
+              <label class="text-field">번역 결과
+                <textarea id="translated-text" rows="8" readonly placeholder="번역 결과가 여기에 표시됩니다."></textarea>
+                <span id="translation-status" class="field-hint" role="status">테스트 번역은 Google Gemini API로 직접 요청합니다.</span>
+              </label>
+            </div>
+            <div class="api-key-row">
+              <label for="api-key">Gemini API 키 <span>키는 저장하지 않고 Google에 직접 전송합니다.</span></label>
+              <div class="api-key-input">
+                <input id="api-key" type="password" autocomplete="off" placeholder="테스트용 API 키 입력">
+                <button id="clear-key" class="text-button" type="button">지우기</button>
+              </div>
+            </div>
+            <div class="translate-actions">
+              <p>API 키가 없다면 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>에서 발급할 수 있어요.</p>
+              <button id="translate-button" class="button button-primary" type="button">번역 테스트 <span aria-hidden="true">↗</span></button>
+            </div>
+            <p class="security-note">주의: 이 데모는 서버를 거치지 않습니다. 입력한 자막과 키는 브라우저에서 Google Gemini API로 직접 전송되며, 페이지를 닫으면 저장되지 않습니다. 민감한 내용이나 운영용 키는 입력하지 마세요.</p>
+          </div>
+          <aside class="recommendation-card">
+            <p class="eyebrow">AI 추천 · 초기 검토</p>
+            <h3>먼저 비교해 볼 조합</h3>
+            <div class="recommendation-item">
+              <span class="recommendation-number">01</span>
+              <div><strong>Gemini Flash-Lite</strong><p>저비용 테스트의 첫 비교 후보입니다. 이 페이지는 Gemini 3.5 Flash-Lite API에 연결합니다.</p></div>
+            </div>
+            <div class="recommendation-item">
+              <span class="recommendation-number">02</span>
+              <div><strong>DeepL API</strong><p>주요 언어의 자연스러움을 비교할 번역 전문 후보. 서버 프록시가 필요합니다.</p></div>
+            </div>
+            <div class="recommendation-item">
+              <span class="recommendation-number">03</span>
+              <div><strong>OpenAI 소형 모델</strong><p>용어집·자막 문맥 유지 지시를 비교할 대안. 서버에서 API 키를 보호해야 합니다.</p></div>
+            </div>
+            <div class="recommendation-foot">최종 선택은 같은 10분 분량의 자막으로 정확도·자연스러움·비용·응답시간을 비교한 뒤 결정하세요.</div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="section-block roadmap">
+        <div class="section-heading">
+          <div><p class="eyebrow">PRODUCT DIRECTION</p><h2>제품 방향</h2></div>
+        </div>
+        <div class="roadmap-grid">
+          <article class="roadmap-card"><span>01</span><h3>웹/PWA부터</h3><p>로그인·충전·결제와 대시보드는 웹이 빠르고, 모바일 브라우저에서 바로 시험하기 좋습니다.</p></article>
+          <article class="roadmap-card"><span>02</span><h3>처리는 서버에서</h3><p>오디오 추출, 음성 인식, 번역, 작업 큐, 크레딧 차감은 API 서버에서 안전하게 처리합니다.</p></article>
+          <article class="roadmap-card"><span>03</span><h3>앱은 다음 단계</h3><p>오프라인 파일 관리와 더 넓은 코덱 지원이 필요하면 네이티브 앱을 추가합니다. 브라우저가 코덱을 스스로 설치할 수는 없습니다.</p></article>
+        </div>
+      </section>
+      <footer class="footer">SUBLY · 사용성 검증용 프로토타입 <span>로그인 · PayPal · 서버 변환은 아직 연결되지 않았습니다.</span></footer>
+    </main>
+  </div>
+</body>
+</html>
