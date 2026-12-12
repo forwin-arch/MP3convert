@@ -26,7 +26,6 @@ const apiKeyInput = document.querySelector("#api-key");
 const translateButton = document.querySelector("#translate-button");
 const translationStatus = document.querySelector("#translation-status");
 const characterCount = document.querySelector("#character-count");
-const transcriptionProvider = document.querySelector("#transcription-provider");
 const transcriptionLanguage = document.querySelector("#transcription-language");
 const subtitleTargetLanguage = document.querySelector("#subtitle-target-language");
 const detectedLanguageStatus = document.querySelector("#detected-language-status");
@@ -34,8 +33,6 @@ const subtitleTranslationNote = document.querySelector("#subtitle-translation-no
 const detectedSourceLanguageNote = document.querySelector("#detected-source-language-note");
 const useDetectedSourceLanguageButton = document.querySelector("#use-detected-source-language");
 const subtitleApiKeyInput = document.querySelector("#subtitle-api-key");
-const subtitleApiKeyRow = document.querySelector("#subtitle-api-key-row");
-const srtDownload = document.querySelector("#srt-download");
 const translationProvider = document.querySelector("#translation-provider");
 const translationProviderNote = document.querySelector("#translation-provider-note");
 const translationApiKeyRow = document.querySelector("#translation-api-key-row");
@@ -54,7 +51,7 @@ function populateLanguageOptions(select, { placeholder, autoDetect = false } = {
   if (autoDetect) {
     const option = document.createElement("option");
     option.value = "auto";
-    option.textContent = "자동 감지 · Whisper 권장";
+    option.textContent = "자동 감지 · Gemini";
     option.selected = true;
     select.append(option);
   } else {
@@ -107,10 +104,8 @@ populateLanguageOptions(subtitleTargetLanguage, { placeholder: "변환 언어 �
 subtitleTargetLanguage.value = getSystemLanguageCode();
 
 function updateTranscriptionLanguageStatus() {
-  if (transcriptionProvider.value === "gemini" && transcriptionLanguage.value === "auto") {
-    detectedLanguageStatus.textContent = "Gemini는 자동 감지를 지원하지 않습니다. Whisper를 선택하거나 음성 언어를 직접 지정해 주세요.";
-  } else if (transcriptionLanguage.value === "auto") {
-    detectedLanguageStatus.textContent = "Whisper가 음성 언어를 자동 감지해 여기에 표시합니다.";
+  if (transcriptionLanguage.value === "auto") {
+    detectedLanguageStatus.textContent = "Gemini가 원본 음성 언어를 자동 감지합니다.";
   } else {
     detectedLanguageStatus.textContent = `수동 선택: ${getLanguageLabel(transcriptionLanguage.value)}.`;
   }
@@ -120,21 +115,17 @@ function updateTranscriptionLanguageStatus() {
 function updateSubtitleTranslationSettings() {
   const sourceCode = transcriptionLanguage.value;
   const targetCode = subtitleTargetLanguage.value;
-  const sourceIsUnknown = sourceCode === "auto";
-  const needsTranslation = sourceIsUnknown || (sourceCode && targetCode && sourceCode !== targetCode);
-  subtitleApiKeyRow.hidden = transcriptionProvider.value !== "gemini" && !needsTranslation;
 
-  if (sourceIsUnknown) {
-    subtitleTranslationNote.textContent = "Whisper가 원본 언어를 자동 감지합니다. 변환 언어가 다르면 Gemini API 키로 자막을 번역합니다.";
+  if (sourceCode === "auto") {
+    subtitleTranslationNote.textContent = "Gemini 음성 인식에는 API 키가 필요합니다. 변환 언어가 다르면 같은 키로 번역합니다.";
   } else if (sourceCode === targetCode) {
-    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 원어 자막을 생성합니다. 이 경우 번역 API 키는 필요하지 않습니다.`;
+    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 원어 자막을 Gemini로 생성합니다. 별도 번역 요청은 생략하지만 음성 인식용 API 키는 필요합니다.`;
   } else {
-    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성을 인식한 뒤 ${getLanguageLabel(targetCode)} 자막으로 번역합니다. 번역에는 Gemini API 키가 필요합니다.`;
+    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성을 인식한 뒤 ${getLanguageLabel(targetCode)} 자막으로 번역합니다.`;
   }
 }
 
 function setSubtitleConversionControlsDisabled(disabled) {
-  transcriptionProvider.disabled = disabled;
   transcriptionLanguage.disabled = disabled;
   subtitleTargetLanguage.disabled = disabled;
   subtitleApiKeyInput.disabled = disabled;
@@ -144,7 +135,7 @@ function showDetectedLanguage(code) {
   lastDetectedLanguageCode = code;
   transcriptionLanguage.value = code;
   const languageLabel = getLanguageLabel(code);
-  detectedLanguageStatus.textContent = `Whisper 자동 감지: ${languageLabel}.`;
+  detectedLanguageStatus.textContent = `Gemini 자동 감지: ${languageLabel}.`;
   detectedSourceLanguageNote.textContent = `최근 영상에서 자동 감지: ${languageLabel}. 원본 언어로 사용하려면 직접 선택해 주세요.`;
   useDetectedSourceLanguageButton.disabled = false;
   updateSubtitleTranslationSettings();
@@ -177,8 +168,6 @@ function createVideoEntry(file) {
     directoryHandle: null,
     fileHandle: null,
     subtitles: [],
-    srtUrl: null,
-    srtName: null,
     processing: false,
     pendingTranscription: null,
     progressMessage: "",
@@ -194,8 +183,9 @@ function isVideoFile(file) {
 
 if (window.isSecureContext && typeof window.showDirectoryPicker === "function") {
   videoFolderButton.hidden = false;
+  folderSaveStatus.textContent = "자막을 자동 저장하려면 영상 폴더 열기로 원본 영상 폴더를 선택해 주세요. 파일 선택은 미리보기만 지원합니다.";
 } else {
-  folderSaveStatus.textContent = "이 브라우저는 폴더 직접 저장을 지원하지 않습니다. 영상 파일을 선택한 뒤 생성된 SRT를 원하는 폴더에 저장해 주세요.";
+  folderSaveStatus.textContent = "자동 저장 및 변환은 Chrome/Edge의 HTTPS 또는 localhost에서 지원합니다. 이 브라우저에서는 영상 미리보기만 가능합니다.";
 }
 
 function renderVideos() {
@@ -228,7 +218,8 @@ function renderVideos() {
     const name = document.createElement("strong");
     name.textContent = entry.file.name;
     const size = document.createElement("small");
-    size.textContent = entry.progressMessage || formatBytes(entry.file.size);
+    const canSaveBesideVideo = Boolean(entry.directoryHandle && entry.fileHandle);
+    size.textContent = entry.progressMessage || (canSaveBesideVideo ? formatBytes(entry.file.size) : "폴더를 열어 자동 저장 설정 필요");
     info.append(name, size);
 
     const badge = document.createElement("span");
@@ -246,7 +237,8 @@ function renderVideos() {
     generate.textContent = entry.processing
       ? "변환 중…"
       : entry.subtitles.length ? "다시 변환" : "변환 시작";
-    generate.disabled = conversionInProgress;
+    generate.disabled = conversionInProgress || !canSaveBesideVideo;
+    generate.title = canSaveBesideVideo ? "" : "SRT를 영상 폴더에 저장하려면 영상 폴더 열기로 불러오세요.";
     generate.addEventListener("click", () => runSubtitleGeneration(entry.id));
 
     const remove = document.createElement("button");
@@ -262,17 +254,6 @@ function renderVideos() {
     row.append(select, actions);
     videoList.append(row);
   });
-}
-
-function renderDownloads(entry) {
-  if (entry && entry.srtUrl) {
-    srtDownload.href = entry.srtUrl;
-    srtDownload.download = entry.srtName;
-    srtDownload.hidden = false;
-  } else {
-    srtDownload.removeAttribute("href");
-    srtDownload.hidden = true;
-  }
 }
 
 function formatDuration(seconds) {
@@ -315,8 +296,7 @@ function updateSubtitleMenu(entry) {
   subtitleInput.disabled = false;
   subtitleStatus.textContent = entry.subtitles.length
     ? `${entry.subtitles.length}개 자막 · 목록에서 언어를 선택하세요.`
-    : "자막 없음 · 영상 행의 자막 생성으로 자막을 만들 수 있어요.";
-  renderDownloads(entry);
+    : "자막 없음 · 영상 폴더를 열어 변환할 수 있어요.";
 }
 
 function selectVideo(id) {
@@ -341,7 +321,6 @@ function removeVideo(id) {
   if (index < 0 || videos[index].processing) return;
 
   const [entry] = videos.splice(index, 1);
-  if (entry.srtUrl) URL.revokeObjectURL(entry.srtUrl);
 
   if (activeVideoId === id) {
     if (playerObjectUrl) URL.revokeObjectURL(playerObjectUrl);
@@ -359,7 +338,6 @@ function removeVideo(id) {
     subtitleInput.disabled = true;
     subtitleStatus.textContent = "자막이 없는 영상은 음성에서 원어 자막을 만들 수 있어요.";
     playerMessage.textContent = "";
-    renderDownloads(null);
     if (videos.length) selectVideo(videos[Math.min(index, videos.length - 1)].id);
   }
   renderVideos();
@@ -424,7 +402,13 @@ async function runSubtitleGeneration(id) {
   if (!entry || conversionInProgress) return;
   if (entry.id !== activeVideoId) selectVideo(entry.id);
 
-  const provider = transcriptionProvider.value;
+  if (!entry.directoryHandle || !entry.fileHandle) {
+    const message = "자막을 영상 폴더에 자동 저장하려면 영상 폴더 열기로 불러와 주세요.";
+    subtitleStatus.textContent = message;
+    playerMessage.textContent = message;
+    return;
+  }
+
   const apiKey = subtitleApiKeyInput.value.trim();
   const targetLanguageCode = subtitleTargetLanguage.value;
   if (!targetLanguageCode) {
@@ -432,28 +416,16 @@ async function runSubtitleGeneration(id) {
     subtitleTargetLanguage.focus();
     return;
   }
-  if (provider === "gemini" && transcriptionLanguage.value === "auto") {
-    subtitleStatus.textContent = "Gemini는 자동 언어 감지를 지원하지 않습니다. 영상 음성 언어를 선택하거나 Whisper를 사용해 주세요.";
-    transcriptionLanguage.focus();
-    return;
-  }
-  if (transcriptionLanguage.value !== "auto"
-      && transcriptionLanguage.value !== targetLanguageCode
-      && !apiKey) {
-    subtitleStatus.textContent = "원본 언어와 변환 언어가 다릅니다. Gemini API 키를 입력해 주세요.";
+  if (!apiKey) {
+    subtitleStatus.textContent = "Gemini API 키를 입력해 주세요.";
     subtitleApiKeyInput.focus();
     return;
   }
   if (transcriptionLanguage.value === "auto") {
     lastDetectedLanguageCode = null;
     useDetectedSourceLanguageButton.disabled = true;
-    detectedLanguageStatus.textContent = "이번 영상의 음성 언어를 자동 감지하는 중입니다.";
-    detectedSourceLanguageNote.textContent = "Whisper가 언어를 감지하면 여기에 표시됩니다.";
-  }
-  if (provider === "gemini" && !apiKey) {
-    subtitleStatus.textContent = "Gemini API 키를 입력해 주세요.";
-    subtitleApiKeyInput.focus();
-    return;
+    detectedLanguageStatus.textContent = "Gemini가 이번 영상의 원본 언어를 자동 감지하는 중입니다.";
+    detectedSourceLanguageNote.textContent = "Gemini가 언어를 감지하면 여기에 표시됩니다.";
   }
 
   conversionInProgress = true;
@@ -476,7 +448,6 @@ async function runSubtitleGeneration(id) {
     } else {
       audioBlob = await extractMp3(entry.file, (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds));
       transcription = await transcribeMp3(audioBlob, {
-        provider,
         apiKey,
         languageCode: transcriptionLanguage.value,
         onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
@@ -486,14 +457,9 @@ async function runSubtitleGeneration(id) {
     audioBlob = null;
 
     const sourceLanguageCode = transcription.languageCode;
+    entry.pendingTranscription = transcription;
     let srtText = transcription.srtText;
     if (sourceLanguageCode !== targetLanguageCode) {
-      entry.pendingTranscription = transcription;
-      if (!apiKey) {
-        throw new Error(
-          `${getLanguageLabel(sourceLanguageCode)} → ${getLanguageLabel(targetLanguageCode)} 번역에는 Gemini API 키가 필요합니다. 키를 입력한 뒤 다시 변환해 주세요. 원어 인식 결과는 임시 보관되어 다시 처리하지 않습니다.`
-        );
-      }
       reportConversionProgress(
         entry,
         `${getLanguageLabel(sourceLanguageCode)} 자막을 ${getLanguageLabel(targetLanguageCode)}로 번역 중...`,
@@ -501,17 +467,12 @@ async function runSubtitleGeneration(id) {
       );
       srtText = await translateSrtWithGemini(srtText, sourceLanguageCode, targetLanguageCode, apiKey);
     }
-    entry.pendingTranscription = null;
-
     const baseName = entry.file.name.replace(/\.[^.]+$/, "");
     const subtitleName = `${baseName}.${targetLanguageCode}.srt`;
     const vttBlob = new Blob([srtToVtt(srtText)], { type: "text/vtt;charset=utf-8" });
-    let savedBesideVideo = false;
-    let saveError = null;
-    try {
-      savedBesideVideo = await saveSubtitleBesideVideo(entry, subtitleName, srtText);
-    } catch (error) {
-      saveError = error;
+    const savedBesideVideo = await saveSubtitleBesideVideo(entry, subtitleName, srtText);
+    if (!savedBesideVideo) {
+      throw new Error("기존 SRT 덮어쓰기를 취소해 자막을 저장하지 않았습니다.");
     }
 
     entry.subtitles.push({
@@ -519,11 +480,7 @@ async function runSubtitleGeneration(id) {
       language: targetLanguageCode,
       name: subtitleName
     });
-    if (entry.srtUrl) URL.revokeObjectURL(entry.srtUrl);
-    entry.srtName = subtitleName;
-    entry.srtUrl = savedBesideVideo
-      ? null
-      : URL.createObjectURL(new Blob([srtText], { type: "application/x-subrip;charset=utf-8" }));
+    entry.pendingTranscription = null;
     entry.progressMessage = "자막 변환 완료";
 
     if (entry.id === activeVideoId) {
@@ -531,18 +488,12 @@ async function runSubtitleGeneration(id) {
       subtitleSelect.value = String(entry.subtitles.length - 1);
       attachSelectedSubtitle();
       subtitleStatus.textContent = `${getLanguageLabel(targetLanguageCode)} 자막 변환이 완료됐어요.`;
-      playerMessage.textContent = savedBesideVideo
-        ? `${subtitleName}를 영상 폴더에 저장하고 자막을 적용했어요.`
-        : saveError
-          ? `자막은 생성했지만 같은 폴더 저장에 실패했습니다: ${saveError.message} SRT 다운로드를 이용해 주세요.`
-          : entry.directoryHandle
-            ? "같은 이름의 SRT를 덮어쓰지 않았습니다. SRT 다운로드를 이용해 주세요."
-            : "자막을 적용했습니다. SRT 다운로드 후 영상 폴더에 저장해 주세요.";
+      playerMessage.textContent = `${subtitleName}를 영상 폴더에 저장하고 자막을 적용했어요.`;
     }
   } catch (error) {
     entry.progressMessage = `실패: ${error.message}`;
-    if (provider === "whisper" && transcriptionLanguage.value === "auto") {
-      detectedLanguageStatus.textContent = "자동 감지 작업이 실패했습니다. 아래 오류를 확인하고 다시 시도해 주세요.";
+    if (transcriptionLanguage.value === "auto") {
+      detectedLanguageStatus.textContent = "Gemini 자동 감지 또는 자막 생성에 실패했습니다. 아래 오류를 확인해 주세요.";
     }
     if (entry.id === activeVideoId) {
       subtitleStatus.textContent = "자막 생성에 실패했습니다.";
@@ -560,7 +511,9 @@ async function runSubtitleGeneration(id) {
 }
 
 async function saveSubtitleBesideVideo(entry, fileName, contents) {
-  if (!entry.directoryHandle || !entry.fileHandle) return false;
+  if (!entry.directoryHandle || !entry.fileHandle) {
+    throw new Error("영상 폴더를 열어 원본 파일을 불러와 주세요.");
+  }
 
   const permission = await entry.directoryHandle.queryPermission({ mode: "readwrite" });
   if (permission !== "granted") {
@@ -690,14 +643,6 @@ uploadZone.addEventListener("drop", (event) => {
     .forEach((file) => videos.push(createVideoEntry(file)));
   if (!activeVideoId && videos.length) selectVideo(videos[0].id);
   renderVideos();
-});
-
-transcriptionProvider.addEventListener("change", () => {
-  const useGemini = transcriptionProvider.value === "gemini";
-  updateTranscriptionLanguageStatus();
-  conversionNote.textContent = useGemini
-    ? "Gemini 음성 인식에서는 MP3가 Google로 전송됩니다. Whisper는 음성 인식을 기기에서 처리하며, 변환 언어가 다를 때만 인식된 자막 텍스트를 번역을 위해 Google로 전송합니다."
-    : "첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. Whisper 음성 인식은 기기 안에서 처리합니다. 변환 언어가 다르면 인식된 자막 텍스트가 Gemini 번역을 위해 Google로 전송됩니다.";
 });
 
 updateTranscriptionLanguageStatus();

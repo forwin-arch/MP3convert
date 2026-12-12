@@ -28,7 +28,7 @@
           <strong>1시간 <span>₩1,000</span></strong>
           <small>가격 검토용 · 결제 미연동</small>
         </div>
-        <p class="sidebar-note">브라우저 데모<br>Whisper 음성 인식은 기기에서 처리합니다.</p>
+        <p class="sidebar-note">브라우저 데모<br>Gemini 음성 인식과 번역을 사용합니다.</p>
       </div>
     </aside>
 
@@ -44,7 +44,7 @@
         <div class="hero-copy">
           <p class="eyebrow">VIDEO · SUBTITLE · TRANSLATE</p>
           <h1>영상의 언어 장벽을<br><span>가볍게 넘어요.</span></h1>
-          <p class="hero-description">영상에서 MP3를 추출하고 Whisper로 자막을 만든 뒤, 번역을 테스트해 보세요.</p>
+          <p class="hero-description">영상 음성을 Gemini로 자막화하고 원하는 언어로 변환해 보세요.</p>
           <a class="button button-primary" href="#library">영상 열기 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -86,15 +86,15 @@
         <div class="media-layout">
           <div class="library-panel panel">
             <div class="library-inputs">
+              <button id="video-folder-button" class="button button-secondary folder-picker" type="button" hidden>영상 폴더 열기 · SRT 자동 저장</button>
+              <p id="folder-save-status" class="folder-save-status" role="status">변환할 영상을 불러오려면 지원 브라우저에서 영상 폴더를 열어 주세요. 생성한 SRT는 같은 폴더에 자동 저장됩니다.</p>
               <label class="upload-zone" for="video-input">
                 <span class="upload-icon" aria-hidden="true">＋</span>
-                <strong>영상 파일을 선택하거나 놓아주세요</strong>
+                <strong>영상 폴더를 열어 변환할 영상을 불러오세요</strong>
                 <span>MP4 · MOV · WebM · AVI 등</span>
-                <small>파일은 이 브라우저에서만 열립니다.</small>
+                <small>파일 선택이나 놓기는 미리보기 전용입니다. 변환은 폴더 열기로 불러온 영상만 가능합니다.</small>
                 <input id="video-input" type="file" accept="video/*,.avi,.mkv" multiple>
               </label>
-              <button id="video-folder-button" class="button button-secondary folder-picker" type="button" hidden>영상 폴더 열기 · SRT를 같은 폴더에 저장</button>
-              <p id="folder-save-status" class="folder-save-status" role="status">폴더를 열어 불러오면 생성한 SRT를 영상과 같은 폴더에 저장합니다. 파일만 선택하면 SRT를 다운로드해 직접 저장할 수 있습니다.</p>
             </div>
             <div class="list-heading"><strong>최근 영상</strong><span>이 기기에만 표시</span></div>
             <div id="video-list" class="video-list">
@@ -115,16 +115,10 @@
               </label>
             </div>
             <div class="conversion-settings">
-              <label>음성 인식 AI
-                <select id="transcription-provider">
-                  <option value="whisper">Whisper 로컬 실행 · API 키 불필요</option>
-                  <option value="gemini">Gemini 음성 인식 API</option>
-                </select>
-              </label>
               <div class="subtitle-language-controls">
                 <label for="transcription-language">원본 언어
                   <select id="transcription-language">
-                    <option value="auto">자동 감지 · Whisper 권장</option>
+                    <option value="auto">자동 감지 · Gemini</option>
                   </select>
                 </label>
                 <span aria-hidden="true">→</span>
@@ -132,16 +126,16 @@
                   <select id="subtitle-target-language"></select>
                 </label>
               </div>
-              <div id="subtitle-api-key-row" class="subtitle-api-key-row" hidden>
+              <div id="subtitle-api-key-row" class="subtitle-api-key-row">
                 <label for="subtitle-api-key">Gemini API 키
                   <input id="subtitle-api-key" type="password" autocomplete="off" placeholder="키는 이 브라우저에서만 사용됩니다">
-                  <small>원본 언어와 변환 언어가 다르면 자막 텍스트 번역에 필요합니다. Whisper 음성 인식은 기기에서 처리됩니다.</small>
+                  <small>키는 저장하지 않습니다. MP3 음성과 자막 텍스트가 Google로 전송됩니다. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">API 키 발급</a></small>
                 </label>
               </div>
             </div>
-            <p id="detected-language-status" class="language-detection-status" role="status">Whisper가 음성 언어를 자동 감지해 여기에 표시합니다.</p>
-            <p id="subtitle-translation-note" class="conversion-note" role="status"></p>
-            <p id="conversion-note" class="conversion-note">첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. MP3는 브라우저에서 변환 중에만 임시 사용하고 작업 후 정리합니다. Whisper 음성 인식은 기기에서 처리하며, 변환 언어가 다르면 인식된 자막 텍스트를 Gemini로 번역합니다.</p>
+            <p id="detected-language-status" class="language-detection-status" role="status">Gemini가 원본 음성 언어를 자동 감지합니다.</p>
+            <p id="subtitle-translation-note" class="conversion-note" role="status">원본과 변환 언어가 같으면 음성 인식만 수행하고, 다르면 SRT를 번역합니다.</p>
+            <p id="conversion-note" class="conversion-note">FFmpeg WebAssembly로 MP3를 추출합니다. MP3는 Gemini API로 전송되며 10MB 이하만 지원합니다. API 사용료가 발생할 수 있습니다.</p>
             <div class="video-stage">
               <video id="video-player" controls playsinline preload="metadata">
                 브라우저가 HTML 영상 재생을 지원하지 않습니다.
@@ -154,10 +148,9 @@
             <div class="player-footer">
               <span id="subtitle-status" class="status-text">자막이 없는 영상은 음성에서 원어 자막을 만들 수 있어요.</span>
               <div class="player-actions">
-                <a id="srt-download" class="download-link" hidden>SRT 저장</a>
-              <label class="button button-secondary file-button" for="subtitle-input">자막 파일 불러오기
-                <input id="subtitle-input" type="file" accept=".srt,.vtt,text/vtt" disabled>
-              </label>
+                <label class="button button-secondary file-button" for="subtitle-input">자막 파일 불러오기
+                  <input id="subtitle-input" type="file" accept=".srt,.vtt,text/vtt" disabled>
+                </label>
               </div>
             </div>
             <p id="player-message" class="inline-message" role="status"></p>

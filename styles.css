@@ -169,8 +169,6 @@ select:disabled { color: #778398; }
 .player-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: end; gap: 6px; }
 .status-text { color: #8c98ad; font-size: 9px; line-height: 1.5; }
 .file-button { position: relative; flex: 0 0 auto; min-height: 32px; padding: 0 10px; font-size: 9px; }
-.download-link { padding: 7px 8px; border: 1px solid #3b4560; border-radius: 7px; color: #9ce0c7; font-size: 9px; white-space: nowrap; }
-.download-link:hover { border-color: #68bfa6; background: #1d3a35; }
 .inline-message { min-height: 13px; margin: 7px 0 0; color: #f1bd84; font-size: 9px; line-height: 1.5; }
 .translator-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(225px, .75fr); gap: 15px; align-items: start; }
 .translator-panel { padding: 18px; }
