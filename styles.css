@@ -152,6 +152,7 @@ select:disabled { color: #778398; }
 .subtitle-api-key-row { flex: 1 1 100%; }
 .subtitle-api-key-row label { display: grid; gap: 6px; color: #d7cfff; font-size: 9px; }
 .subtitle-api-key-row input { min-height: 33px; padding: 0 9px; font-size: 10px; }
+.language-detection-status { margin: 0 0 8px; color: #b6a8f4; font-size: 9px; line-height: 1.5; }
 .conversion-note { margin: 0 0 11px; color: #808da2; font-size: 9px; line-height: 1.5; }
 .video-stage { position: relative; display: grid; min-height: 210px; overflow: hidden; place-items: center; border-radius: 9px; background: #0c111c; }
 .video-stage video { display: block; width: 100%; max-height: 360px; aspect-ratio: 16 / 9; background: #0c111c; object-fit: contain; }
@@ -177,6 +178,9 @@ select:disabled { color: #778398; }
 .translator-controls label { width: min(190px, 40%); }
 .translator-controls select { width: 100%; min-height: 36px; font-size: 11px; }
 .swap-icon { padding-bottom: 9px; color: #a18bff; font-size: 15px; }
+.detected-language-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -7px 0 12px; }
+.detected-language-hint .language-selection-note { margin: 0; }
+.detected-language-hint .text-button { flex: 0 0 auto; }
 .language-selection-note { margin: -7px 0 15px; color: #b6a8f4; font-size: 9px; line-height: 1.5; }
 .translation-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .text-field textarea { display: block; width: 100%; min-height: 156px; resize: vertical; padding: 12px; border: 1px solid #303c52; border-radius: 9px; outline: none; background: #121a28; color: #e9edf6; font-size: 11px; line-height: 1.7; }
@@ -271,6 +275,7 @@ select:disabled { color: #778398; }
   .provider-note { padding-bottom: 0; }
   .translator-panel { padding: 13px; }
   .translation-columns { grid-template-columns: 1fr; }
+  .detected-language-hint { align-items: start; flex-direction: column; }
   .text-field textarea { min-height: 130px; }
   .api-key-row > label { align-items: start; flex-direction: column; gap: 4px; }
   .translate-actions { align-items: start; flex-direction: column; }

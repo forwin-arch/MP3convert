@@ -1,3 +1,5 @@
+import { getLanguageByCode } from "./language-catalog.js";
+
 const FFMPEG_PACKAGE = "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/";
 const FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
 const TRANSFORMERS_PACKAGE = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
@@ -160,8 +162,14 @@ function cuesToSrt(cues) {
   }).join("\n\n");
 }
 
-async function transcribeWithWhisper(audioBlob, language, onProgress) {
+async function transcribeWithWhisper(audioBlob, languageCode, onProgress, onLanguageDetected) {
   const model = await getWhisper(onProgress);
+  const autoDetectLanguage = languageCode === "auto";
+  const selectedLanguage = getLanguageByCode(languageCode);
+  if (!autoDetectLanguage && !selectedLanguage) {
+    throw new Error("음성 언어 선택을 확인해 주세요.");
+  }
+
   const audioContext = new AudioContext({ sampleRate: 16000 });
   try {
     onProgress("Whisper가 음성 길이를 확인하는 중...", null);
@@ -188,54 +196,87 @@ async function transcribeWithWhisper(audioBlob, language, onProgress) {
 
     const cues = [];
     const recentRates = [];
-    for (let index = 0; index < windows.length; index += 1) {
-      const window = windows[index];
-      onProgress(`Whisper 자막 인식 ${index + 1}/${windows.length} 구간 처리 중...`);
-      const startedAt = performance.now();
-      const result = await model(
-        samples.subarray(
-          Math.floor(window.start * targetSampleRate),
-          Math.floor(window.end * targetSampleRate)
-        ),
-        {
-          language,
-          task: "transcribe",
-          return_timestamps: true
+    let detectedLanguageCode = null;
+    const originalGenerate = autoDetectLanguage ? model.model.generate : null;
+    if (autoDetectLanguage) {
+      model.model.generate = async function (...args) {
+        const generated = await originalGenerate.apply(this, args);
+        if (!detectedLanguageCode) {
+          const tokens = generated[0].tolist();
+          const decodedPrefix = model.tokenizer.decode(tokens.slice(0, 8), { skip_special_tokens: false });
+          const languageTokens = decodedPrefix.match(/<\|([a-z]{2,3})\|>/g) || [];
+          for (const token of languageTokens) {
+            const code = token.slice(2, -2);
+            if (getLanguageByCode(code)) {
+              detectedLanguageCode = code;
+              onLanguageDetected(code);
+              break;
+            }
+          }
         }
-      );
-      const processingSeconds = Math.max((performance.now() - startedAt) / 1000, 0.1);
-      recentRates.push(processingSeconds / (window.end - window.start));
-      if (recentRates.length > 3) recentRates.shift();
-
-      const keepFrom = window.start === 0 ? 0 : window.start + overlapSeconds;
-      const keepUntil = window.end < duration ? window.end - overlapSeconds : duration;
-      for (const chunk of result.chunks || []) {
-        const text = String(chunk.text || "").trim();
-        const start = Number(chunk.timestamp && chunk.timestamp[0]);
-        const end = Number(chunk.timestamp && chunk.timestamp[1]);
-        if (!text || !Number.isFinite(start)) continue;
-        const cueEnd = Number.isFinite(end) && end > start ? end : start + 3;
-        const absoluteStart = window.start + start;
-        const absoluteEnd = window.start + cueEnd;
-        const midpoint = (absoluteStart + absoluteEnd) / 2;
-        if (midpoint >= keepFrom && midpoint < keepUntil) {
-          cues.push({ text, start: absoluteStart, end: absoluteEnd });
-        }
-      }
-
-      const remainingAudioSeconds = windows
-        .slice(index + 1)
-        .reduce((total, nextWindow) => total + nextWindow.end - nextWindow.start, 0);
-      const averageRate = recentRates.reduce((total, rate) => total + rate, 0) / recentRates.length;
-      const remainingSeconds = Math.ceil(averageRate * remainingAudioSeconds);
-      const percent = Math.round(((index + 1) / windows.length) * 100);
-      onProgress(
-        `Whisper 자막 인식 ${index + 1}/${windows.length} 구간 (${percent}%)`,
-        remainingAudioSeconds ? remainingSeconds : 0
-      );
+        return generated;
+      };
     }
 
-    return cuesToSrt(cues);
+    try {
+      for (let index = 0; index < windows.length; index += 1) {
+        const window = windows[index];
+        onProgress(`Whisper 자막 인식 ${index + 1}/${windows.length} 구간 처리 중...`);
+        const startedAt = performance.now();
+        const options = {
+          task: "transcribe",
+          return_timestamps: true
+        };
+        if (!autoDetectLanguage) options.language = selectedLanguage.name.toLowerCase();
+        const result = await model(
+          samples.subarray(
+            Math.floor(window.start * targetSampleRate),
+            Math.floor(window.end * targetSampleRate)
+          ),
+          options
+        );
+        const processingSeconds = Math.max((performance.now() - startedAt) / 1000, 0.1);
+        recentRates.push(processingSeconds / (window.end - window.start));
+        if (recentRates.length > 3) recentRates.shift();
+
+        const keepFrom = window.start === 0 ? 0 : window.start + overlapSeconds;
+        const keepUntil = window.end < duration ? window.end - overlapSeconds : duration;
+        for (const chunk of result.chunks || []) {
+          const text = String(chunk.text || "").trim();
+          const start = Number(chunk.timestamp && chunk.timestamp[0]);
+          const end = Number(chunk.timestamp && chunk.timestamp[1]);
+          if (!text || !Number.isFinite(start)) continue;
+          const cueEnd = Number.isFinite(end) && end > start ? end : start + 3;
+          const absoluteStart = window.start + start;
+          const absoluteEnd = window.start + cueEnd;
+          const midpoint = (absoluteStart + absoluteEnd) / 2;
+          if (midpoint >= keepFrom && midpoint < keepUntil) {
+            cues.push({ text, start: absoluteStart, end: absoluteEnd });
+          }
+        }
+
+        const remainingAudioSeconds = windows
+          .slice(index + 1)
+          .reduce((total, nextWindow) => total + nextWindow.end - nextWindow.start, 0);
+        const averageRate = recentRates.reduce((total, rate) => total + rate, 0) / recentRates.length;
+        const remainingSeconds = Math.ceil(averageRate * remainingAudioSeconds);
+        const percent = Math.round(((index + 1) / windows.length) * 100);
+        onProgress(
+          `Whisper 자막 인식 ${index + 1}/${windows.length} 구간 (${percent}%)`,
+          remainingAudioSeconds ? remainingSeconds : 0
+        );
+      }
+    } finally {
+      if (originalGenerate) model.model.generate = originalGenerate;
+    }
+
+    if (autoDetectLanguage && !detectedLanguageCode) {
+      throw new Error("Whisper가 음성 언어를 감지하지 못했습니다. 언어 목록에서 원본 언어를 직접 선택해 다시 시도해 주세요.");
+    }
+    return {
+      srtText: cuesToSrt(cues),
+      languageCode: detectedLanguageCode || languageCode
+    };
   } finally {
     await audioContext.close();
   }
@@ -318,10 +359,21 @@ async function transcribeWithGemini(audioBlob, apiKey, language, onProgress) {
   return validateSrt(output);
 }
 
-export async function transcribeMp3(audioBlob, { provider, apiKey, language, onProgress = () => {} }) {
+export async function transcribeMp3(audioBlob, {
+  provider,
+  apiKey,
+  languageCode,
+  onProgress = () => {},
+  onLanguageDetected = () => {}
+}) {
+  const language = getLanguageByCode(languageCode);
   if (provider === "gemini") {
     if (!apiKey) throw new Error("Gemini API 키를 입력해 주세요.");
-    return transcribeWithGemini(audioBlob, apiKey, language, onProgress);
+    if (!language) throw new Error("Gemini 자막 생성은 언어 자동 감지를 지원하지 않습니다. 영상 음성 언어를 선택해 주세요.");
+    return {
+      srtText: await transcribeWithGemini(audioBlob, apiKey, language.name, onProgress),
+      languageCode
+    };
   }
-  return transcribeWithWhisper(audioBlob, language, onProgress);
+  return transcribeWithWhisper(audioBlob, languageCode, onProgress, onLanguageDetected);
 }

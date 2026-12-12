@@ -123,10 +123,7 @@
               </label>
               <label>영상 음성 언어
                 <select id="transcription-language">
-                  <option value="ko">한국어</option>
-                  <option value="en">English</option>
-                  <option value="ja">日本語</option>
-                  <option value="zh">中文</option>
+                  <option value="auto">자동 감지 · Whisper 권장</option>
                 </select>
               </label>
               <div id="subtitle-api-key-row" class="subtitle-api-key-row" hidden>
@@ -135,6 +132,7 @@
                 </label>
               </div>
             </div>
+            <p id="detected-language-status" class="language-detection-status" role="status">Whisper가 음성 언어를 자동 감지해 여기에 표시합니다.</p>
             <p id="conversion-note" class="conversion-note">첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. MP3는 브라우저에서 변환 중에만 임시 사용하고 작업 후 정리합니다. Whisper는 구간별 진행률과 예상 남은 시간을 표시하며, 영상과 음성은 서버로 전송하지 않습니다.</p>
             <div class="video-stage">
               <video id="video-player" controls playsinline preload="metadata">
@@ -146,7 +144,7 @@
               </div>
             </div>
             <div class="player-footer">
-              <span id="subtitle-status" class="status-text">자막이 없는 영상은 번역 테스트를 할 수 있어요.</span>
+              <span id="subtitle-status" class="status-text">자막이 없는 영상은 음성에서 원어 자막을 만들 수 있어요.</span>
               <div class="player-actions">
                 <a id="srt-download" class="download-link" hidden>SRT 저장</a>
               <label class="button button-secondary file-button" for="subtitle-input">자막 파일 불러오기
@@ -182,26 +180,18 @@
             </div>
             <div class="translator-controls">
               <label for="source-language">원본 언어
-                <select id="source-language" required>
-                  <option value="" selected disabled>원본 언어 선택</option>
-                  <option value="영어">영어</option>
-                  <option value="한국어">한국어</option>
-                  <option value="일본어">일본어</option>
-                  <option value="중국어 간체">중국어 간체</option>
-                </select>
+                <select id="source-language" required></select>
               </label>
               <span class="swap-icon" aria-hidden="true">→</span>
               <label for="target-language">번역 언어
-                <select id="target-language" required>
-                  <option value="" selected disabled>번역 언어 선택</option>
-                  <option value="한국어">한국어</option>
-                  <option value="영어">영어</option>
-                  <option value="일본어">일본어</option>
-                  <option value="중국어 간체">중국어 간체</option>
-                </select>
+                <select id="target-language" required></select>
               </label>
             </div>
-            <p class="language-selection-note">자동 감지를 사용하지 않습니다. 원본과 번역 언어를 직접 확인해 선택해 주세요.</p>
+            <div class="detected-language-hint">
+              <span id="detected-source-language-note" class="language-selection-note" role="status">영상 음성 언어를 자동 감지하면 여기에 표시됩니다. 원본 언어는 직접 선택해 확인하세요.</span>
+              <button id="use-detected-source-language" class="text-button" type="button" disabled>감지 언어를 원본으로 선택</button>
+            </div>
+            <p class="language-selection-note">자동 감지 결과를 참고해 원본 언어를 직접 선택하세요. 두 언어가 같으면 원어 자막을 만들 수 있습니다.</p>
             <div class="translation-columns">
               <label class="text-field">번역할 문장 또는 SRT
                 <textarea id="source-text" rows="8" maxlength="12000" spellcheck="false">Hello, everyone. Welcome back.

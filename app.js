@@ -1,3 +1,9 @@
+import {
+  commonLanguageCodes,
+  getLanguageByCode,
+  getLanguageLabel,
+  supportedLanguages
+} from "./language-catalog.js";
 import { extractMp3, transcribeMp3 } from "./media-engine.js";
 
 const videoInput = document.querySelector("#video-input");
@@ -22,6 +28,9 @@ const translationStatus = document.querySelector("#translation-status");
 const characterCount = document.querySelector("#character-count");
 const transcriptionProvider = document.querySelector("#transcription-provider");
 const transcriptionLanguage = document.querySelector("#transcription-language");
+const detectedLanguageStatus = document.querySelector("#detected-language-status");
+const detectedSourceLanguageNote = document.querySelector("#detected-source-language-note");
+const useDetectedSourceLanguageButton = document.querySelector("#use-detected-source-language");
 const subtitleApiKeyInput = document.querySelector("#subtitle-api-key");
 const subtitleApiKeyRow = document.querySelector("#subtitle-api-key-row");
 const srtDownload = document.querySelector("#srt-download");
@@ -36,17 +45,80 @@ let activeTrackUrl = null;
 let conversionInProgress = false;
 let conversionTimer = null;
 let translationInProgress = false;
+let lastDetectedLanguageCode = null;
 
-const transcriptionLanguageByLocale = {
-  ko: "ko",
-  en: "en",
-  ja: "ja",
-  zh: "zh"
-};
-const preferredTranscriptionLanguage = transcriptionLanguageByLocale[navigator.language.split("-")[0].toLowerCase()];
-if (preferredTranscriptionLanguage) {
-  transcriptionLanguage.value = preferredTranscriptionLanguage;
+function populateLanguageOptions(select, { placeholder, autoDetect = false } = {}) {
+  select.replaceChildren();
+  if (autoDetect) {
+    const option = document.createElement("option");
+    option.value = "auto";
+    option.textContent = "자동 감지 · Whisper 권장";
+    option.selected = true;
+    select.append(option);
+  } else {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = placeholder;
+    option.disabled = true;
+    option.selected = true;
+    select.append(option);
+  }
+
+  const commonLanguages = new Set(commonLanguageCodes);
+  const groups = [
+    {
+      label: "자주 사용하는 언어",
+      languages: commonLanguageCodes.map((code) => getLanguageByCode(code))
+    },
+    {
+      label: "그 외 언어 (A-Z)",
+      languages: supportedLanguages
+        .filter((language) => !commonLanguages.has(language.code))
+        .sort((left, right) => left.name.localeCompare(right.name, "en"))
+    }
+  ];
+
+  for (const group of groups) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = group.label;
+    for (const language of group.languages) {
+      const option = document.createElement("option");
+      option.value = language.code;
+      option.textContent = getLanguageLabel(language.code);
+      optgroup.append(option);
+    }
+    select.append(optgroup);
+  }
 }
+
+populateLanguageOptions(transcriptionLanguage, { autoDetect: true });
+populateLanguageOptions(sourceLanguageSelect, { placeholder: "원본 언어 선택" });
+populateLanguageOptions(targetLanguageSelect, { placeholder: "번역 언어 선택" });
+
+function updateTranscriptionLanguageStatus() {
+  if (transcriptionProvider.value === "gemini" && transcriptionLanguage.value === "auto") {
+    detectedLanguageStatus.textContent = "Gemini는 자동 감지를 지원하지 않습니다. Whisper를 선택하거나 음성 언어를 직접 지정해 주세요.";
+  } else if (transcriptionLanguage.value === "auto") {
+    detectedLanguageStatus.textContent = "Whisper가 음성 언어를 자동 감지해 여기에 표시합니다.";
+  } else {
+    detectedLanguageStatus.textContent = `수동 선택: ${getLanguageLabel(transcriptionLanguage.value)}.`;
+  }
+}
+
+function showDetectedLanguage(code) {
+  lastDetectedLanguageCode = code;
+  const languageLabel = getLanguageLabel(code);
+  detectedLanguageStatus.textContent = `Whisper 자동 감지: ${languageLabel}.`;
+  detectedSourceLanguageNote.textContent = `최근 영상에서 자동 감지: ${languageLabel}. 원본 언어로 사용하려면 직접 선택해 주세요.`;
+  useDetectedSourceLanguageButton.disabled = false;
+}
+
+transcriptionLanguage.addEventListener("change", updateTranscriptionLanguageStatus);
+useDetectedSourceLanguageButton.addEventListener("click", () => {
+  if (!lastDetectedLanguageCode) return;
+  sourceLanguageSelect.value = lastDetectedLanguageCode;
+  sourceLanguageSelect.dispatchEvent(new Event("change"));
+});
 
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -197,7 +269,7 @@ function updateSubtitleMenu(entry) {
   subtitleInput.disabled = false;
   subtitleStatus.textContent = entry.subtitles.length
     ? `${entry.subtitles.length}개 자막 · 목록에서 언어를 선택하세요.`
-    : "자막 없음 · 자막 파일을 추가하거나 번역 테스트를 해보세요.";
+    : "자막 없음 · 영상 행의 자막 생성으로 자막을 만들 수 있어요.";
   renderDownloads(entry);
 }
 
@@ -239,7 +311,7 @@ function removeVideo(id) {
     subtitleSelect.replaceChildren(new Option("자막 없음", ""));
     subtitleSelect.disabled = true;
     subtitleInput.disabled = true;
-    subtitleStatus.textContent = "자막이 없는 영상은 번역 테스트를 할 수 있어요.";
+    subtitleStatus.textContent = "자막이 없는 영상은 음성에서 원어 자막을 만들 수 있어요.";
     playerMessage.textContent = "";
     renderDownloads(null);
     if (videos.length) selectVideo(videos[Math.min(index, videos.length - 1)].id);
@@ -308,6 +380,17 @@ async function runSubtitleGeneration(id) {
 
   const provider = transcriptionProvider.value;
   const apiKey = subtitleApiKeyInput.value.trim();
+  if (provider === "gemini" && transcriptionLanguage.value === "auto") {
+    subtitleStatus.textContent = "Gemini는 자동 언어 감지를 지원하지 않습니다. 영상 음성 언어를 선택하거나 Whisper를 사용해 주세요.";
+    transcriptionLanguage.focus();
+    return;
+  }
+  if (transcriptionLanguage.value === "auto") {
+    lastDetectedLanguageCode = null;
+    useDetectedSourceLanguageButton.disabled = true;
+    detectedLanguageStatus.textContent = "이번 영상의 음성 언어를 자동 감지하는 중입니다.";
+    detectedSourceLanguageNote.textContent = "Whisper가 언어를 감지하면 여기에 표시됩니다.";
+  }
   if (provider === "gemini" && !apiKey) {
     subtitleStatus.textContent = "Gemini API 키를 입력해 주세요.";
     subtitleApiKeyInput.focus();
@@ -329,23 +412,18 @@ async function runSubtitleGeneration(id) {
   try {
     audioBlob = await extractMp3(entry.file, (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds));
 
-    const languageLabels = {
-      ko: "Korean",
-      en: "English",
-      ja: "Japanese",
-      zh: "Chinese"
-    };
-    const language = languageLabels[transcriptionLanguage.value];
-    const srtText = await transcribeMp3(audioBlob, {
+    const transcription = await transcribeMp3(audioBlob, {
       provider,
       apiKey,
-      language,
-      onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds)
+      languageCode: transcriptionLanguage.value,
+      onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
+      onLanguageDetected: showDetectedLanguage
     });
     audioBlob = null;
 
+    const { srtText, languageCode } = transcription;
     const baseName = entry.file.name.replace(/\.[^.]+$/, "");
-    const subtitleName = `${baseName}.${transcriptionLanguage.value}.srt`;
+    const subtitleName = `${baseName}.${languageCode}.srt`;
     const vttBlob = new Blob([srtToVtt(srtText)], { type: "text/vtt;charset=utf-8" });
     let savedBesideVideo = false;
     let saveError = null;
@@ -357,7 +435,7 @@ async function runSubtitleGeneration(id) {
 
     entry.subtitles.push({
       blob: vttBlob,
-      language: transcriptionLanguage.value,
+      language: languageCode,
       name: subtitleName
     });
     if (entry.srtUrl) URL.revokeObjectURL(entry.srtUrl);
@@ -382,6 +460,9 @@ async function runSubtitleGeneration(id) {
     }
   } catch (error) {
     entry.progressMessage = `실패: ${error.message}`;
+    if (provider === "whisper" && transcriptionLanguage.value === "auto") {
+      detectedLanguageStatus.textContent = "자동 감지 작업이 실패했습니다. 아래 오류를 확인하고 다시 시도해 주세요.";
+    }
     if (entry.id === activeVideoId) {
       subtitleStatus.textContent = "자막 생성에 실패했습니다.";
       playerMessage.textContent = error.message;
@@ -533,10 +614,13 @@ transcriptionProvider.addEventListener("change", () => {
   const useGemini = transcriptionProvider.value === "gemini";
   subtitleApiKeyRow.hidden = !useGemini;
   if (!useGemini) subtitleApiKeyInput.value = "";
+  updateTranscriptionLanguageStatus();
   conversionNote.textContent = useGemini
     ? "추출한 MP3 음성이 Google Gemini로 전송되며 API 사용료가 발생할 수 있습니다. MP3 10MB 이하의 비민감한 테스트 영상만 사용하세요."
     : "첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. 영상과 음성은 서버로 전송하지 않습니다.";
 });
+
+updateTranscriptionLanguageStatus();
 
 translationProvider.addEventListener("change", () => {
   const isGemini = translationProvider.value === "gemini";
@@ -556,8 +640,12 @@ function updateTranslationButton() {
   const languagesSelected = Boolean(sourceLanguage && targetLanguage);
   translateButton.disabled = translationInProgress
     || translationProvider.value !== "gemini"
-    || !languagesSelected
-    || sourceLanguage === targetLanguage;
+    || !languagesSelected;
+  if (!translationInProgress) {
+    translateButton.innerHTML = sourceLanguage && sourceLanguage === targetLanguage
+      ? '원어 자막 만들기 <span aria-hidden="true">↗</span>'
+      : '번역 테스트 <span aria-hidden="true">↗</span>';
+  }
 }
 
 function updateTranslationSelection() {
@@ -572,9 +660,9 @@ function updateTranslationSelection() {
   } else if (!languagesSelected) {
     translationStatus.textContent = "원본 언어와 번역 언어를 모두 선택해 주세요.";
   } else if (sourceLanguage === targetLanguage) {
-    translationStatus.textContent = "원본 언어와 다른 번역 언어를 선택해 주세요.";
+    translationStatus.textContent = `${getLanguageLabel(sourceLanguage)} 원어 자막을 만들도록 선택되었습니다.`;
   } else {
-    translationStatus.textContent = `${sourceLanguage} → ${targetLanguage} 번역으로 선택되었습니다.`;
+    translationStatus.textContent = `${getLanguageLabel(sourceLanguage)} → ${getLanguageLabel(targetLanguage)} 번역으로 선택되었습니다.`;
   }
 }
 
@@ -596,18 +684,15 @@ translateButton.addEventListener("click", async () => {
     translationStatus.textContent = "먼저 Gemini Flash-Lite를 선택해 주세요.";
     return;
   }
-  const sourceLanguage = sourceLanguageSelect.value;
-  const targetLanguage = targetLanguageSelect.value;
-  if (!sourceLanguage || !targetLanguage) {
+  const sourceLanguageCode = sourceLanguageSelect.value;
+  const targetLanguageCode = targetLanguageSelect.value;
+  if (!sourceLanguageCode || !targetLanguageCode) {
     translationStatus.textContent = "번역 전에 원본 언어와 번역 언어를 모두 선택해 주세요.";
-    (sourceLanguage ? targetLanguageSelect : sourceLanguageSelect).focus();
+    (sourceLanguageCode ? targetLanguageSelect : sourceLanguageSelect).focus();
     return;
   }
-  if (sourceLanguage === targetLanguage) {
-    translationStatus.textContent = "원본 언어와 다른 번역 언어를 선택해 주세요.";
-    targetLanguageSelect.focus();
-    return;
-  }
+  const sourceLanguage = getLanguageByCode(sourceLanguageCode).name;
+  const targetLanguage = getLanguageByCode(targetLanguageCode).name;
   const apiKey = apiKeyInput.value.trim();
   const text = sourceText.value.trim();
   if (!apiKey) {
@@ -623,14 +708,22 @@ translateButton.addEventListener("click", async () => {
 
   translationInProgress = true;
   updateTranslationButton();
-  translateButton.textContent = "번역 중…";
-  translationStatus.textContent = "Google Gemini에 번역을 요청하고 있어요.";
+  const sameLanguage = sourceLanguageCode === targetLanguageCode;
+  translateButton.textContent = sameLanguage ? "자막 생성 중…" : "번역 중…";
+  translationStatus.textContent = sameLanguage
+    ? `Google Gemini에 ${sourceLanguage} 원어 자막 생성을 요청하고 있어요.`
+    : `Google Gemini에 ${sourceLanguage} → ${targetLanguage} 번역을 요청하고 있어요.`;
   translatedText.value = "";
 
   const instruction = [
-    `Translate the following subtitle text into ${targetLanguage}.`,
+    sameLanguage
+      ? `Create subtitles in ${sourceLanguage} from the following text without translating it.`
+      : `Translate the following subtitle text into ${targetLanguage}.`,
     `The source language is ${sourceLanguage}.`,
-    "Preserve all SRT sequence numbers and timestamps exactly. Translate only dialogue lines.",
+    sameLanguage
+      ? "Keep dialogue in its original language and wording. Do not translate or paraphrase it."
+      : "Preserve all SRT sequence numbers and timestamps exactly. Translate only dialogue lines.",
+    "Preserve all SRT sequence numbers and timestamps exactly.",
     "Keep line breaks, speaker labels, and meaning. Return only the translated text without markdown."
   ].join(" ");
 
@@ -660,11 +753,12 @@ translateButton.addEventListener("click", async () => {
       .trim();
     if (!output) throw new Error("번역 결과가 비어 있습니다. API 응답을 확인해 주세요.");
     translatedText.value = output;
-    translationStatus.textContent = "번역 완료 · 실제 Gemini 응답입니다. 결과를 검토해 주세요.";
+    translationStatus.textContent = sameLanguage
+      ? "원어 자막 생성 완료 · 실제 Gemini 응답입니다. 결과를 검토해 주세요."
+      : "번역 완료 · 실제 Gemini 응답입니다. 결과를 검토해 주세요.";
   } catch (error) {
     translationStatus.textContent = `번역 요청 실패: ${error.message}`;
   } finally {
-    translateButton.innerHTML = '번역 테스트 <span aria-hidden="true">↗</span>';
     translationInProgress = false;
     updateTranslationButton();
   }
