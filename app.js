@@ -81,6 +81,10 @@ function readStoredApiKey() {
   }
 }
 
+function isHeaderSafeGeminiApiKey(apiKey) {
+  return typeof apiKey === "string" && /^[\x21-\x7E]+$/.test(apiKey);
+}
+
 function readStoredGeminiUsage() {
   try {
     const stored = window.localStorage.getItem(GEMINI_USAGE_STORAGE_KEY);
@@ -176,6 +180,11 @@ saveAiSettingsButton.addEventListener("click", () => {
   const apiKey = geminiApiKeyInput.value.trim();
   if (!apiKey) {
     aiSettingsStatus.textContent = "저장할 Gemini API 키를 입력해 주세요.";
+    geminiApiKeyInput.focus();
+    return;
+  }
+  if (!isHeaderSafeGeminiApiKey(apiKey)) {
+    aiSettingsStatus.textContent = "Gemini API 키에는 ASCII 문자만 포함될 수 있습니다. Google AI Studio에서 키를 다시 복사해 주세요.";
     geminiApiKeyInput.focus();
     return;
   }
@@ -686,6 +695,13 @@ async function runSubtitleGeneration(id) {
     openAiSettings("변환을 시작하려면 먼저 Gemini API 키를 등록해 주세요.");
     return;
   }
+  if (!isHeaderSafeGeminiApiKey(apiKey)) {
+    const message = "저장된 Gemini API 키에 한글 등 비 ASCII 문자가 포함되어 있습니다. AI 설정에서 키를 다시 입력해 주세요.";
+    subtitleStatus.textContent = "Gemini API 키를 확인해 주세요.";
+    playerMessage.textContent = message;
+    openAiSettings(message);
+    return;
+  }
   if (!targetLanguageCode) {
     subtitleStatus.textContent = "변환 언어를 선택해 주세요.";
     subtitleTargetLanguage.focus();
@@ -897,6 +913,9 @@ function updateTranslationSelection() {
 }
 
 async function requestGeminiText(apiKey, instruction, text) {
+  if (!isHeaderSafeGeminiApiKey(apiKey)) {
+    throw new Error("Gemini API 키는 ASCII 문자로 입력해 주세요.");
+  }
   const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
     method: "POST",
     headers: {
