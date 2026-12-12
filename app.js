@@ -813,6 +813,7 @@ uploadZone.addEventListener("drop", (event) => {
 });
 
 updateTranscriptionLanguageStatus();
+updateTranslationSelection();
 
 function updateTranslationButton() {
   const sourceLanguage = sourceLanguageSelect.value;
