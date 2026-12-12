@@ -4,7 +4,8 @@ const FFMPEG_PACKAGE = "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist
 const FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
 const GEMINI_MODEL = "gemini-3.8-flash";
 export const MAX_INLINE_AUDIO_BYTES = 10 * 1024 * 1024;
-const DEFAULT_CAPTURE_SEGMENT_SECONDS = 60;
+export const FFMPEG_MAX_INPUT_BYTES = 2 * 1024 * 1024 * 1024;
+export const SUBTITLE_AUDIO_SEGMENT_SECONDS = 180;
 const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
 let ffmpegInstance = null;
@@ -12,8 +13,6 @@ let ffmpegLoadPromise = null;
 let ffmpegProgressHandler = null;
 let ffmpegProgressStartedAt = null;
 const mediaElementAudioGraphs = new WeakMap();
-
-export const STREAMING_CAPTURE_THRESHOLD_BYTES = 256 * 1024 * 1024;
 
 async function getFfmpeg() {
   if (ffmpegInstance && ffmpegInstance.loaded) return ffmpegInstance;
@@ -38,7 +37,7 @@ async function getFfmpeg() {
         const etaSeconds = normalizedProgress > 0 && normalizedProgress < 1
           ? Math.ceil(elapsedSeconds * (1 - normalizedProgress) / normalizedProgress)
           : null;
-        ffmpegProgressHandler(`MP3 추출 중 ${Math.round(normalizedProgress * 100)}%`, etaSeconds);
+        ffmpegProgressHandler(`로컬 오디오 추출 중 ${Math.round(normalizedProgress * 100)}%`, etaSeconds);
       }
     });
 
@@ -157,7 +156,7 @@ function waitForVideoSegment(videoElement, startTime, segmentSeconds, onProgress
 
 export function createVideoAudioCapture(videoElement, {
   startAtSeconds = 0,
-  segmentSeconds = DEFAULT_CAPTURE_SEGMENT_SECONDS,
+  segmentSeconds = SUBTITLE_AUDIO_SEGMENT_SECONDS,
   pauseBetweenSegments = true,
   onProgress = () => {}
 } = {}) {
@@ -279,10 +278,16 @@ export function createVideoAudioCapture(videoElement, {
   };
 }
 
-export async function extractMp3(videoFile, onProgress = () => {}) {
+export async function extractMp3Segments(videoFile, {
+  segmentSeconds = SUBTITLE_AUDIO_SEGMENT_SECONDS,
+  onProgress = () => {}
+} = {}) {
   const suffix = crypto.randomUUID();
   const inputPath = `source-${suffix}.video`;
-  const outputPath = `audio-${suffix}.mp3`;
+  const segmentPrefix = `audio-${suffix}-`;
+  const segmentListPath = `audio-${suffix}.csv`;
+  const outputPattern = `${segmentPrefix}%03d.mp3`;
+  const segmentPaths = [];
   ffmpegProgressHandler = onProgress;
   let ffmpeg;
 
@@ -294,26 +299,65 @@ export async function extractMp3(videoFile, onProgress = () => {}) {
     ]);
     ffmpeg = loadedFfmpeg;
     await ffmpeg.writeFile(inputPath, videoBytes);
-    onProgress("영상에서 MP3 음성을 추출하는 중...", null);
+    onProgress("영상에서 오디오 구간을 추출하는 중...", null);
     ffmpegProgressStartedAt = performance.now();
     const exitCode = await ffmpeg.exec([
       "-i", inputPath,
+      "-map", "0:a:0",
       "-vn",
       "-ac", "1",
       "-ar", "16000",
       "-b:a", "64k",
-      outputPath
+      "-f", "segment",
+      "-segment_time", String(segmentSeconds),
+      "-reset_timestamps", "1",
+      "-segment_list", segmentListPath,
+      "-segment_list_type", "csv",
+      "-segment_format", "mp3",
+      outputPattern
     ]);
     if (exitCode !== 0) throw new Error("이 영상에서 음성을 추출하지 못했습니다. 영상에 오디오가 있는지 확인해 주세요.");
 
-    const audioBytes = await ffmpeg.readFile(outputPath);
-    if (!audioBytes.length) throw new Error("추출된 MP3가 비어 있습니다.");
-    return new Blob([audioBytes], { type: "audio/mpeg" });
+    const listBytes = await ffmpeg.readFile(segmentListPath);
+    const rows = new TextDecoder().decode(listBytes).trim().split(/\r?\n/).filter(Boolean);
+    const segments = [];
+    for (const row of rows) {
+      const [path, startText, endText] = row.split(",");
+      const startTime = Number(startText);
+      const endTime = Number(endText);
+      if (!path || !Number.isFinite(startTime) || !Number.isFinite(endTime)) {
+        throw new Error("FFmpeg 오디오 구간 목록을 읽지 못했습니다.");
+      }
+      if (!path.startsWith(segmentPrefix)) {
+        throw new Error("FFmpeg가 예상하지 못한 오디오 파일을 생성했습니다.");
+      }
+      segmentPaths.push(path);
+      const audioBytes = await ffmpeg.readFile(path);
+      if (!audioBytes.length) throw new Error("추출된 MP3 구간이 비어 있습니다.");
+      const audioBlob = new Blob([audioBytes], { type: "audio/mpeg" });
+      if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
+        throw new Error("추출된 오디오 구간이 Gemini의 10MB 전송 한도를 넘었습니다.");
+      }
+      segments.push({ audioBlob, startTime, endTime });
+      onProgress(`로컬 오디오 ${segments.length}개 구간 준비 완료`, null);
+    }
+    if (!segments.length) throw new Error("영상에서 처리할 오디오를 추출하지 못했습니다.");
+    return segments;
   } finally {
     ffmpegProgressHandler = null;
     ffmpegProgressStartedAt = null;
     if (ffmpeg) {
-      for (const path of [inputPath, outputPath]) {
+      try {
+        const files = await ffmpeg.listDir("/");
+        for (const file of files) {
+          if (!file.isDir && file.name.startsWith(segmentPrefix)) {
+            segmentPaths.push(file.name);
+          }
+        }
+      } catch (error) {
+        console.warn("FFmpeg 임시 오디오 목록 확인 실패:", error);
+      }
+      for (const path of new Set([inputPath, segmentListPath, ...segmentPaths])) {
         try {
           await ffmpeg.deleteFile(path);
         } catch (error) {

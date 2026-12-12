@@ -6,9 +6,9 @@ import {
 } from "./language-catalog.js";
 import {
   createVideoAudioCapture,
-  extractMp3,
-  MAX_INLINE_AUDIO_BYTES,
-  STREAMING_CAPTURE_THRESHOLD_BYTES,
+  extractMp3Segments,
+  FFMPEG_MAX_INPUT_BYTES,
+  SUBTITLE_AUDIO_SEGMENT_SECONDS,
   transcribeAudio
 } from "./media-engine.js";
 
@@ -49,7 +49,6 @@ const subtitleAiSettingsHint = document.querySelector("#subtitle-ai-settings-hin
 
 const AI_SETTINGS_STORAGE_KEY = "subly.ai-settings.v1";
 const GEMINI_USAGE_STORAGE_KEY = "subly.gemini-usage.v1";
-const BATCH_CAPTURE_SEGMENT_SECONDS = 180;
 const videos = [];
 let activeVideoId = null;
 let playerObjectUrl = null;
@@ -646,17 +645,16 @@ async function waitForVideoMetadata() {
   });
 }
 
-async function transcribeLargeVideo(entry, apiKey, targetLanguageCode) {
-  await waitForVideoMetadata();
+function getPendingTranscription(entry, targetLanguageCode) {
   const pending = entry.pendingTranscription || {
-      languageCode: transcriptionLanguage.value === "auto" ? null : transcriptionLanguage.value,
-      targetLanguageCode,
-      audioSegments: [],
-      segments: [],
-      captureComplete: false,
-      complete: false,
-      srtText: ""
-    };
+    languageCode: transcriptionLanguage.value === "auto" ? null : transcriptionLanguage.value,
+    targetLanguageCode,
+    audioSegments: [],
+    segments: [],
+    audioReady: false,
+    complete: false,
+    srtText: ""
+  };
   if (pending.targetLanguageCode !== targetLanguageCode) {
     pending.targetLanguageCode = targetLanguageCode;
     pending.segments = [];
@@ -664,47 +662,18 @@ async function transcribeLargeVideo(entry, apiKey, targetLanguageCode) {
     pending.srtText = "";
   }
   entry.pendingTranscription = pending;
+  return pending;
+}
 
-  if (!pending.captureComplete) {
-    const lastAudioSegment = pending.audioSegments[pending.audioSegments.length - 1];
-    const capture = createVideoAudioCapture(videoPlayer, {
-      startAtSeconds: lastAudioSegment ? lastAudioSegment.endTime : 0,
-      segmentSeconds: BATCH_CAPTURE_SEGMENT_SECONDS,
-      pauseBetweenSegments: false,
-      onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds)
-    });
-
-    try {
-      while (!pending.captureComplete) {
-        const segment = await capture.nextSegment();
-        if (!segment) {
-          pending.captureComplete = true;
-          break;
-        }
-        pending.audioSegments.push({
-          startTime: segment.startTime,
-          endTime: segment.endTime,
-          audioBlob: segment.audioBlob
-        });
-        reportConversionProgress(
-          entry,
-          `오디오 ${pending.audioSegments.length}개 구간 준비 완료 · ${formatDuration(segment.endTime)}까지`,
-          null
-        );
-      }
-    } finally {
-      await capture.dispose();
-    }
-  }
-
+async function transcribeAudioSegments(entry, apiKey, targetLanguageCode, pending) {
   if (!pending.audioSegments.length) {
-    throw new Error("영상에서 처리할 오디오를 캡처하지 못했습니다.");
+    throw new Error("영상에서 처리할 오디오를 추출하지 못했습니다.");
   }
   if (pending.complete) return pending;
 
   reportConversionProgress(
     entry,
-    `오디오 캡처 완료 · ${pending.audioSegments.length}개 구간 자막 생성 중`,
+    `오디오 준비 완료 · ${pending.audioSegments.length}개 구간 Gemini 변환 중`,
     null
   );
   for (let index = pending.segments.length; index < pending.audioSegments.length; index += 1) {
@@ -735,6 +704,55 @@ async function transcribeLargeVideo(entry, apiKey, targetLanguageCode) {
   }
   pending.complete = true;
   return pending;
+}
+
+async function transcribeOfflineVideo(entry, apiKey, targetLanguageCode) {
+  const pending = getPendingTranscription(entry, targetLanguageCode);
+  if (!pending.audioReady) {
+    pending.audioSegments = await extractMp3Segments(entry.file, {
+      segmentSeconds: SUBTITLE_AUDIO_SEGMENT_SECONDS,
+      onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds)
+    });
+    pending.audioReady = true;
+  }
+  return transcribeAudioSegments(entry, apiKey, targetLanguageCode, pending);
+}
+
+async function transcribeCapturedVideo(entry, apiKey, targetLanguageCode) {
+  await waitForVideoMetadata();
+  const pending = getPendingTranscription(entry, targetLanguageCode);
+  if (!pending.audioReady) {
+    const lastAudioSegment = pending.audioSegments[pending.audioSegments.length - 1];
+    const capture = createVideoAudioCapture(videoPlayer, {
+      startAtSeconds: lastAudioSegment ? lastAudioSegment.endTime : 0,
+      segmentSeconds: SUBTITLE_AUDIO_SEGMENT_SECONDS,
+      pauseBetweenSegments: false,
+      onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds)
+    });
+
+    try {
+      while (!pending.audioReady) {
+        const segment = await capture.nextSegment();
+        if (!segment) {
+          pending.audioReady = true;
+          break;
+        }
+        pending.audioSegments.push({
+          startTime: segment.startTime,
+          endTime: segment.endTime,
+          audioBlob: segment.audioBlob
+        });
+        reportConversionProgress(
+          entry,
+          `오디오 ${pending.audioSegments.length}개 구간 준비 완료 · ${formatDuration(segment.endTime)}까지`,
+          null
+        );
+      }
+    } finally {
+      await capture.dispose();
+    }
+  }
+  return transcribeAudioSegments(entry, apiKey, targetLanguageCode, pending);
 }
 
 function parseSubtitle(file, contents) {
@@ -802,37 +820,10 @@ async function runSubtitleGeneration(id) {
   renderVideos();
 
   try {
-    let transcription;
-    if (entry.file.size >= STREAMING_CAPTURE_THRESHOLD_BYTES) {
-      transcription = await transcribeLargeVideo(entry, apiKey, targetLanguageCode);
-    } else {
-      let audioBlob = await extractMp3(entry.file, (message, etaSeconds) => {
-        reportConversionProgress(entry, message, etaSeconds);
-      });
-      if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
-        audioBlob = null;
-        transcription = await transcribeLargeVideo(entry, apiKey, targetLanguageCode);
-      } else {
-        transcription = await transcribeAudio(audioBlob, {
-          apiKey,
-          languageCode: transcriptionLanguage.value,
-          onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
-          onLanguageDetected: (languageCode) => showDetectedLanguage(languageCode),
-          onUsage: recordGeminiUsage
-        });
-      }
-    }
-
-    let srtText = transcription.srtText;
-    if (transcription.targetLanguageCode !== targetLanguageCode
-        && transcription.languageCode !== targetLanguageCode) {
-      srtText = await translateSrtWithGemini(
-        srtText,
-        transcription.languageCode,
-        targetLanguageCode,
-        apiKey
-      );
-    }
+    const transcription = entry.file.size >= FFMPEG_MAX_INPUT_BYTES
+      ? await transcribeCapturedVideo(entry, apiKey, targetLanguageCode)
+      : await transcribeOfflineVideo(entry, apiKey, targetLanguageCode);
+    const srtText = transcription.srtText;
 
     const baseName = entry.file.name.replace(/\.[^.]+$/, "");
     const subtitle = {
@@ -864,7 +855,7 @@ async function runSubtitleGeneration(id) {
         ? "자막 생성이 중단됐습니다. 다시 누르면 완료된 단계부터 이어집니다."
         : "자막 생성에 실패했습니다.";
       playerMessage.textContent = hasSavedProgress
-        ? `${error.message} 캡처한 오디오와 완료된 구간은 이 페이지를 유지하는 동안 보관됩니다.`
+        ? `${error.message} 준비된 오디오 구간과 완료된 자막은 이 페이지를 유지하는 동안 보관됩니다.`
         : error.message;
     }
   } finally {
