@@ -225,11 +225,12 @@ function populateLanguageOptions(select, { placeholder, autoDetect = false } = {
     select.append(option);
   }
 
-  const commonLanguages = new Set(commonLanguageCodes);
+  const orderedCommonLanguageCodes = [...new Set([getSystemLanguageCode(), ...commonLanguageCodes])];
+  const commonLanguages = new Set(orderedCommonLanguageCodes);
   const groups = [
     {
       label: "자주 사용하는 언어",
-      languages: commonLanguageCodes.map((code) => getLanguageByCode(code))
+      languages: orderedCommonLanguageCodes.map((code) => getLanguageByCode(code)).filter(Boolean)
     },
     {
       label: "그 외 언어 (A-Z)",
@@ -380,6 +381,7 @@ function renderVideos() {
     name.textContent = entry.file.name;
     const size = document.createElement("small");
     const canSaveBesideVideo = Boolean(entry.directoryHandle && entry.fileHandle);
+    const aiConfigured = hasGeminiApiKey();
     size.textContent = entry.progressMessage || (canSaveBesideVideo ? formatBytes(entry.file.size) : "폴더를 열어 자동 저장 설정 필요");
     info.append(name, size);
 
@@ -397,13 +399,19 @@ function renderVideos() {
     generate.className = "video-action";
     generate.textContent = entry.processing
       ? "변환 중…"
-      : hasGeminiApiKey()
-        ? entry.subtitles.length ? "다시 변환" : "변환 시작"
-        : "AI 설정";
-    generate.disabled = conversionInProgress || !canSaveBesideVideo;
-    generate.title = !hasGeminiApiKey()
+      : !aiConfigured
+        ? "AI 설정"
+        : !canSaveBesideVideo
+          ? videoFolderButton.hidden ? "브라우저 지원 필요" : "폴더 선택 필요"
+          : entry.subtitles.length ? "다시 변환" : "변환 시작";
+    generate.disabled = conversionInProgress || (aiConfigured && !canSaveBesideVideo && videoFolderButton.hidden);
+    generate.title = !aiConfigured
       ? "변환을 시작하려면 Gemini API 키를 설정하세요."
-      : canSaveBesideVideo ? "" : "SRT를 영상 폴더에 저장하려면 영상 폴더 열기로 불러오세요.";
+      : !canSaveBesideVideo
+        ? videoFolderButton.hidden
+          ? "영상 폴더 자동 저장은 지원 브라우저의 HTTPS 또는 localhost에서 사용할 수 있습니다."
+          : "SRT를 자동 저장하려면 영상 폴더 열기로 원본 폴더를 선택하세요."
+        : "";
     generate.addEventListener("click", () => runSubtitleGeneration(entry.id));
 
     const remove = document.createElement("button");
@@ -567,19 +575,25 @@ async function runSubtitleGeneration(id) {
   if (!entry || conversionInProgress) return;
   if (entry.id !== activeVideoId) selectVideo(entry.id);
 
-  if (!entry.directoryHandle || !entry.fileHandle) {
-    const message = "자막을 영상 폴더에 자동 저장하려면 영상 폴더 열기로 불러와 주세요.";
-    subtitleStatus.textContent = message;
-    playerMessage.textContent = message;
-    return;
-  }
-
   const apiKey = geminiApiKey;
   const targetLanguageCode = subtitleTargetLanguage.value;
   if (!apiKey) {
     subtitleStatus.textContent = "변환 전에 Gemini AI 설정이 필요합니다.";
     playerMessage.textContent = "Gemini API 키를 저장한 뒤 다시 변환해 주세요.";
     openAiSettings("변환을 시작하려면 먼저 Gemini API 키를 등록해 주세요.");
+    return;
+  }
+  if (!entry.directoryHandle || !entry.fileHandle) {
+    const message = videoFolderButton.hidden
+      ? "이 브라우저에서는 영상 폴더 자동 저장을 지원하지 않습니다. HTTPS의 Chrome/Edge에서 다시 열어 주세요."
+      : "영상 폴더 열기로 원본 폴더를 선택해야 변환할 수 있습니다. 파일 선택과 드롭은 미리보기 전용입니다.";
+    subtitleStatus.textContent = message;
+    playerMessage.textContent = message;
+    folderSaveStatus.textContent = message;
+    if (!videoFolderButton.hidden) {
+      videoFolderButton.scrollIntoView({ behavior: "smooth", block: "center" });
+      videoFolderButton.focus();
+    }
     return;
   }
   if (!targetLanguageCode) {
@@ -726,12 +740,18 @@ videoFolderButton.addEventListener("click", async () => {
     for await (const [name, fileHandle] of directoryHandle.entries()) {
       if (fileHandle.kind !== "file" || !/\.(mp4|m4v|mov|webm|avi|mkv|mpeg|mpg|wmv)$/i.test(name)) continue;
       const file = await fileHandle.getFile();
-      const entry = createVideoEntry(file);
+      const existingEntry = videos.find((video) => !video.directoryHandle
+        && !video.fileHandle
+        && video.file.name === file.name
+        && video.file.size === file.size
+        && video.file.lastModified === file.lastModified);
+      const entry = existingEntry || createVideoEntry(file);
+      entry.file = file;
       entry.directoryHandle = directoryHandle;
       entry.fileHandle = fileHandle;
-      videos.push(entry);
+      if (!existingEntry) videos.push(entry);
       addedCount += 1;
-      if (!activeVideoId) selectVideo(entry.id);
+      if (!activeVideoId || entry.id === activeVideoId) selectVideo(entry.id);
     }
     folderSaveStatus.textContent = addedCount
       ? `${directoryHandle.name} 폴더에서 영상 ${addedCount}개를 불러왔습니다. 생성된 SRT는 같은 폴더에 저장됩니다.`
