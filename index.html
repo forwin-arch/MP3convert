@@ -88,13 +88,11 @@
         <div class="media-layout">
           <div class="library-panel panel">
             <div class="library-inputs">
-              <button id="video-folder-button" class="button button-secondary folder-picker" type="button" hidden>영상 폴더 열기 · SRT 자동 저장</button>
-              <p id="folder-save-status" class="folder-save-status" role="status">변환할 영상을 불러오려면 지원 브라우저에서 영상 폴더를 열어 주세요. 생성한 SRT는 같은 폴더에 자동 저장됩니다.</p>
               <label class="upload-zone" for="video-input">
                 <span class="upload-icon" aria-hidden="true">＋</span>
-                <strong>영상 폴더를 열어 변환할 영상을 불러오세요</strong>
+                <strong>변환할 영상 파일을 선택하거나 놓으세요</strong>
                 <span>MP4 · MOV · WebM · AVI 등</span>
-                <small>파일 선택이나 놓기는 미리보기 전용입니다. 변환은 폴더 열기로 불러온 영상만 가능합니다.</small>
+                <small>영상은 이 브라우저에서 처리하고, 생성한 SRT는 다운로드할 수 있습니다.</small>
                 <input id="video-input" type="file" accept="video/*,.avi,.mkv" multiple>
               </label>
             </div>
@@ -145,6 +143,7 @@
             <div class="player-footer">
               <span id="subtitle-status" class="status-text">자막이 없는 영상은 음성에서 원어 자막을 만들 수 있어요.</span>
               <div class="player-actions">
+                <button id="download-subtitle-button" class="button button-secondary file-button" type="button" disabled hidden>SRT 다운로드</button>
                 <label class="button button-secondary file-button" for="subtitle-input">자막 파일 불러오기
                   <input id="subtitle-input" type="file" accept=".srt,.vtt,text/vtt" disabled>
                 </label>

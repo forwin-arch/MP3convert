@@ -58,7 +58,7 @@ async function getFfmpeg() {
   return ffmpegLoadPromise;
 }
 
-export async function extractMp3(videoSource, onProgress = () => {}) {
+export async function extractMp3(videoFile, onProgress = () => {}) {
   const ffmpeg = await getFfmpeg();
   const suffix = crypto.randomUUID();
   const inputPath = `source-${suffix}.video`;
@@ -67,18 +67,14 @@ export async function extractMp3(videoSource, onProgress = () => {}) {
 
   try {
     onProgress("영상 파일을 로컬에서 읽는 중...", null);
-    let currentVideoFile;
     let videoBytes;
     try {
-      currentVideoFile = videoSource && typeof videoSource.getFile === "function"
-        ? await videoSource.getFile()
-        : videoSource;
-      if (!currentVideoFile || typeof currentVideoFile.arrayBuffer !== "function") {
+      if (!videoFile || typeof videoFile.arrayBuffer !== "function") {
         throw new Error("영상 파일 참조를 확인할 수 없습니다.");
       }
-      videoBytes = new Uint8Array(await currentVideoFile.arrayBuffer());
+      videoBytes = new Uint8Array(await videoFile.arrayBuffer());
     } catch (error) {
-      throw new Error(`영상 파일을 다시 읽지 못했습니다. 파일이 이동·삭제되지 않았는지 확인하고, OneDrive 등 클라우드 파일이면 기기에 내려받아 주세요. 폴더를 다시 열어도 해결되지 않으면 로컬 폴더로 복사해 시도하세요. (${error.message})`);
+      throw new Error(`영상 파일을 읽지 못했습니다. 파일을 다시 선택하고, OneDrive 등 클라우드 파일이면 기기에 내려받아 주세요. (${error.message})`);
     }
     await ffmpeg.writeFile(inputPath, videoBytes);
     onProgress("영상에서 MP3 음성을 추출하는 중...", null);

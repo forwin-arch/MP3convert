@@ -7,9 +7,8 @@ import {
 import { extractMp3, transcribeMp3 } from "./media-engine.js";
 
 const videoInput = document.querySelector("#video-input");
-const videoFolderButton = document.querySelector("#video-folder-button");
-const folderSaveStatus = document.querySelector("#folder-save-status");
 const subtitleInput = document.querySelector("#subtitle-input");
+const downloadSubtitleButton = document.querySelector("#download-subtitle-button");
 const videoList = document.querySelector("#video-list");
 const videoPlayer = document.querySelector("#video-player");
 const playerPlaceholder = document.querySelector("#player-placeholder");
@@ -327,8 +326,6 @@ function createVideoEntry(file) {
   return {
     id: crypto.randomUUID(),
     file,
-    directoryHandle: null,
-    fileHandle: null,
     subtitles: [],
     processing: false,
     pendingTranscription: null,
@@ -341,13 +338,6 @@ function createVideoEntry(file) {
 
 function isVideoFile(file) {
   return file.type.startsWith("video/") || /\.(mp4|m4v|mov|webm|avi|mkv|mpeg|mpg|wmv)$/i.test(file.name);
-}
-
-if (window.isSecureContext && typeof window.showDirectoryPicker === "function") {
-  videoFolderButton.hidden = false;
-  folderSaveStatus.textContent = "자막을 자동 저장하려면 영상 폴더 열기로 원본 영상 폴더를 선택해 주세요. 파일 선택은 미리보기만 지원합니다.";
-} else {
-  folderSaveStatus.textContent = "자동 저장 및 변환은 Chrome/Edge의 HTTPS 또는 localhost에서 지원합니다. 이 브라우저에서는 영상 미리보기만 가능합니다.";
 }
 
 function renderVideos() {
@@ -380,9 +370,8 @@ function renderVideos() {
     const name = document.createElement("strong");
     name.textContent = entry.file.name;
     const size = document.createElement("small");
-    const canSaveBesideVideo = Boolean(entry.directoryHandle && entry.fileHandle);
     const aiConfigured = hasGeminiApiKey();
-    size.textContent = entry.progressMessage || (canSaveBesideVideo ? formatBytes(entry.file.size) : "폴더를 열어 자동 저장 설정 필요");
+    size.textContent = entry.progressMessage || formatBytes(entry.file.size);
     info.append(name, size);
 
     const badge = document.createElement("span");
@@ -401,17 +390,9 @@ function renderVideos() {
       ? "변환 중…"
       : !aiConfigured
         ? "AI 설정"
-        : !canSaveBesideVideo
-          ? videoFolderButton.hidden ? "브라우저 지원 필요" : "폴더 선택 필요"
-          : entry.subtitles.length ? "다시 변환" : "변환 시작";
-    generate.disabled = conversionInProgress || (aiConfigured && !canSaveBesideVideo && videoFolderButton.hidden);
-    generate.title = !aiConfigured
-      ? "변환을 시작하려면 Gemini API 키를 설정하세요."
-      : !canSaveBesideVideo
-        ? videoFolderButton.hidden
-          ? "영상 폴더 자동 저장은 지원 브라우저의 HTTPS 또는 localhost에서 사용할 수 있습니다."
-          : "SRT를 자동 저장하려면 영상 폴더 열기로 원본 폴더를 선택하세요."
-        : "";
+        : entry.subtitles.length ? "다시 변환" : "변환 시작";
+    generate.disabled = conversionInProgress;
+    generate.title = !aiConfigured ? "변환을 시작하려면 Gemini API 키를 설정하세요." : "";
     generate.addEventListener("click", () => runSubtitleGeneration(entry.id));
 
     const remove = document.createElement("button");
@@ -469,7 +450,31 @@ function updateSubtitleMenu(entry) {
   subtitleInput.disabled = false;
   subtitleStatus.textContent = entry.subtitles.length
     ? `${entry.subtitles.length}개 자막 · 목록에서 언어를 선택하세요.`
-    : "자막 없음 · 영상 폴더를 열어 변환할 수 있어요.";
+    : "자막 없음 · Gemini로 자막을 만들 수 있어요.";
+  updateSubtitleDownloadButton(entry);
+}
+
+function updateSubtitleDownloadButton(entry) {
+  const selectedIndex = Number.parseInt(subtitleSelect.value, 10);
+  const selectedSubtitle = entry && Number.isInteger(selectedIndex)
+    ? entry.subtitles[selectedIndex]
+    : null;
+  const canDownload = Boolean(selectedSubtitle && selectedSubtitle.srtBlob);
+  downloadSubtitleButton.hidden = !canDownload;
+  downloadSubtitleButton.disabled = !canDownload;
+  downloadSubtitleButton.title = canDownload ? `SRT 다운로드: ${selectedSubtitle.name}` : "";
+}
+
+function downloadSrt(fileName, blob) {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = fileName;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 function selectVideo(id) {
@@ -509,6 +514,8 @@ function removeVideo(id) {
     subtitleSelect.replaceChildren(new Option("자막 없음", ""));
     subtitleSelect.disabled = true;
     subtitleInput.disabled = true;
+    downloadSubtitleButton.hidden = true;
+    downloadSubtitleButton.disabled = true;
     subtitleStatus.textContent = "자막이 없는 영상은 음성에서 원어 자막을 만들 수 있어요.";
     playerMessage.textContent = "";
     if (videos.length) selectVideo(videos[Math.min(index, videos.length - 1)].id);
@@ -525,9 +532,13 @@ function attachSelectedSubtitle() {
 
   const entry = videos.find((video) => video.id === activeVideoId);
   const selected = Number.parseInt(subtitleSelect.value, 10);
-  if (!entry || !Number.isInteger(selected) || !entry.subtitles[selected]) return;
+  if (!entry || !Number.isInteger(selected) || !entry.subtitles[selected]) {
+    updateSubtitleDownloadButton(null);
+    return;
+  }
 
   const subtitle = entry.subtitles[selected];
+  updateSubtitleDownloadButton(entry);
   activeTrackUrl = URL.createObjectURL(subtitle.blob);
   const track = document.createElement("track");
   track.dataset.managed = "true";
@@ -583,19 +594,6 @@ async function runSubtitleGeneration(id) {
     openAiSettings("변환을 시작하려면 먼저 Gemini API 키를 등록해 주세요.");
     return;
   }
-  if (!entry.directoryHandle || !entry.fileHandle) {
-    const message = videoFolderButton.hidden
-      ? "이 브라우저에서는 영상 폴더 자동 저장을 지원하지 않습니다. HTTPS의 Chrome/Edge에서 다시 열어 주세요."
-      : "영상 폴더 열기로 원본 폴더를 선택해야 변환할 수 있습니다. 파일 선택과 드롭은 미리보기 전용입니다.";
-    subtitleStatus.textContent = message;
-    playerMessage.textContent = message;
-    folderSaveStatus.textContent = message;
-    if (!videoFolderButton.hidden) {
-      videoFolderButton.scrollIntoView({ behavior: "smooth", block: "center" });
-      videoFolderButton.focus();
-    }
-    return;
-  }
   if (!targetLanguageCode) {
     subtitleStatus.textContent = "변환 언어를 선택해 주세요.";
     subtitleTargetLanguage.focus();
@@ -626,14 +624,7 @@ async function runSubtitleGeneration(id) {
     if (transcription) {
       reportConversionProgress(entry, "저장된 원어 인식 결과를 불러오는 중...", null);
     } else {
-      const permission = await entry.directoryHandle.queryPermission({ mode: "readwrite" });
-      if (permission !== "granted") {
-        const requestedPermission = await entry.directoryHandle.requestPermission({ mode: "readwrite" });
-        if (requestedPermission !== "granted") {
-          throw new Error("영상 파일과 자막을 처리하려면 영상 폴더의 읽기·쓰기 권한이 필요합니다.");
-        }
-      }
-      audioBlob = await extractMp3(entry.fileHandle, (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds));
+      audioBlob = await extractMp3(entry.file, (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds));
       transcription = await transcribeMp3(audioBlob, {
         apiKey,
         languageCode: transcriptionLanguage.value,
@@ -658,13 +649,11 @@ async function runSubtitleGeneration(id) {
     const baseName = entry.file.name.replace(/\.[^.]+$/, "");
     const subtitleName = `${baseName}.${targetLanguageCode}.srt`;
     const vttBlob = new Blob([srtToVtt(srtText)], { type: "text/vtt;charset=utf-8" });
-    const savedBesideVideo = await saveSubtitleBesideVideo(entry, subtitleName, srtText);
-    if (!savedBesideVideo) {
-      throw new Error("기존 SRT 덮어쓰기를 취소해 자막을 저장하지 않았습니다.");
-    }
+    const srtBlob = new Blob([srtText], { type: "application/x-subrip;charset=utf-8" });
 
     entry.subtitles.push({
       blob: vttBlob,
+      srtBlob,
       language: targetLanguageCode,
       name: subtitleName
     });
@@ -676,7 +665,7 @@ async function runSubtitleGeneration(id) {
       subtitleSelect.value = String(entry.subtitles.length - 1);
       attachSelectedSubtitle();
       subtitleStatus.textContent = `${getLanguageLabel(targetLanguageCode)} 자막 변환이 완료됐어요.`;
-      playerMessage.textContent = `${subtitleName}를 영상 폴더에 저장하고 자막을 적용했어요.`;
+      playerMessage.textContent = `${subtitleName} 생성 완료. SRT 다운로드 버튼으로 파일을 저장하세요.`;
     }
   } catch (error) {
     entry.progressMessage = `실패: ${error.message}`;
@@ -697,79 +686,6 @@ async function runSubtitleGeneration(id) {
     renderVideos();
   }
 }
-
-async function saveSubtitleBesideVideo(entry, fileName, contents) {
-  if (!entry.directoryHandle || !entry.fileHandle) {
-    throw new Error("영상 폴더를 열어 원본 파일을 불러와 주세요.");
-  }
-
-  const permission = await entry.directoryHandle.queryPermission({ mode: "readwrite" });
-  if (permission !== "granted") {
-    throw new Error("폴더 쓰기 권한이 만료됐습니다. 영상 폴더를 다시 열어 주세요.");
-  }
-
-  let fileHandle;
-  try {
-    fileHandle = await entry.directoryHandle.getFileHandle(fileName);
-  } catch (error) {
-    if (error.name !== "NotFoundError") throw error;
-  }
-
-  if (fileHandle && !window.confirm(`${fileName} 파일이 이미 있습니다. 덮어쓸까요?`)) {
-    return false;
-  }
-
-  fileHandle = await entry.directoryHandle.getFileHandle(fileName, { create: true });
-  const writable = await fileHandle.createWritable();
-  try {
-    await writable.write(contents);
-    await writable.close();
-  } catch (error) {
-    try {
-      await writable.abort();
-    } catch (abortError) {
-      console.warn("SRT 쓰기 작업을 취소하지 못했습니다:", abortError);
-    }
-    throw error;
-  }
-  return true;
-}
-
-videoFolderButton.addEventListener("click", async () => {
-  try {
-    const directoryHandle = await window.showDirectoryPicker({ mode: "readwrite" });
-    const permission = await directoryHandle.requestPermission({ mode: "readwrite" });
-    if (permission !== "granted") {
-      throw new Error("SRT를 영상 폴더에 저장하려면 쓰기 권한이 필요합니다.");
-    }
-
-    let addedCount = 0;
-    for await (const [name, fileHandle] of directoryHandle.entries()) {
-      if (fileHandle.kind !== "file" || !/\.(mp4|m4v|mov|webm|avi|mkv|mpeg|mpg|wmv)$/i.test(name)) continue;
-      const file = await fileHandle.getFile();
-      const existingEntry = videos.find((video) => !video.directoryHandle
-        && !video.fileHandle
-        && video.file.name === file.name
-        && video.file.size === file.size
-        && video.file.lastModified === file.lastModified);
-      const entry = existingEntry || createVideoEntry(file);
-      entry.file = file;
-      entry.directoryHandle = directoryHandle;
-      entry.fileHandle = fileHandle;
-      if (!existingEntry) videos.push(entry);
-      addedCount += 1;
-      if (!activeVideoId || entry.id === activeVideoId) selectVideo(entry.id);
-    }
-    folderSaveStatus.textContent = addedCount
-      ? `${directoryHandle.name} 폴더에서 영상 ${addedCount}개를 불러왔습니다. 생성된 SRT는 같은 폴더에 저장됩니다.`
-      : `${directoryHandle.name} 폴더에 새로 불러올 동영상이 없습니다.`;
-    renderVideos();
-  } catch (error) {
-    folderSaveStatus.textContent = error.name === "AbortError"
-      ? "폴더 선택이 취소됐습니다."
-      : `영상 폴더를 열지 못했습니다: ${error.message}`;
-  }
-});
 
 videoInput.addEventListener("change", (event) => {
   const files = Array.from(event.target.files || []);
@@ -810,6 +726,12 @@ subtitleInput.addEventListener("change", async (event) => {
 });
 
 subtitleSelect.addEventListener("change", attachSelectedSubtitle);
+downloadSubtitleButton.addEventListener("click", () => {
+  const entry = videos.find((video) => video.id === activeVideoId);
+  const selectedIndex = Number.parseInt(subtitleSelect.value, 10);
+  const subtitle = entry && Number.isInteger(selectedIndex) ? entry.subtitles[selectedIndex] : null;
+  if (subtitle && subtitle.srtBlob) downloadSrt(subtitle.name, subtitle.srtBlob);
+});
 videoPlayer.addEventListener("error", () => {
   if (!videoPlayer.src) return;
   playerMessage.textContent = "이 브라우저에서 재생할 수 없는 코덱일 수 있어요. MP4(H.264)로 변환해 다시 시도해 주세요. 웹페이지가 기기에 코덱을 설치할 수는 없습니다.";
