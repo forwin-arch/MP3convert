@@ -20,6 +20,7 @@
       <nav class="main-nav">
         <a class="nav-link active" href="#workspace"><span aria-hidden="true">▦</span> 작업실</a>
         <a class="nav-link" href="#library"><span aria-hidden="true">▤</span> 내 영상</a>
+        <a class="nav-link" href="#ai-settings"><span aria-hidden="true">⚙</span> AI 설정</a>
         <a class="nav-link" href="#translation-lab"><span aria-hidden="true">文</span> 번역 테스트</a>
       </nav>
       <div class="sidebar-bottom">
@@ -37,6 +38,7 @@
         <div class="mobile-brand"><span class="brand-mark">S</span> subly<span class="brand-period">.</span></div>
         <div class="topbar-spacer"></div>
         <span class="demo-pill"><span></span> 프로토타입</span>
+        <a class="topbar-link" href="#ai-settings">AI 설정</a>
         <a class="topbar-link" href="#how-it-works">서비스 안내</a>
       </header>
 
@@ -126,13 +128,8 @@
                   <select id="subtitle-target-language"></select>
                 </label>
               </div>
-              <div id="subtitle-api-key-row" class="subtitle-api-key-row">
-                <label for="subtitle-api-key">Gemini API 키
-                  <input id="subtitle-api-key" type="password" autocomplete="off" placeholder="키는 이 브라우저에서만 사용됩니다">
-                  <small>키는 저장하지 않습니다. MP3 음성과 자막 텍스트가 Google로 전송됩니다. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">API 키 발급</a></small>
-                </label>
-              </div>
             </div>
+            <p id="subtitle-ai-settings-hint" class="conversion-note" role="status">변환 AI: Gemini · <a href="#ai-settings">AI 설정에서 API 키 등록</a></p>
             <p id="detected-language-status" class="language-detection-status" role="status">Gemini가 원본 음성 언어를 자동 감지합니다.</p>
             <p id="subtitle-translation-note" class="conversion-note" role="status">원본과 변환 언어가 같으면 음성 인식만 수행하고, 다르면 SRT를 번역합니다.</p>
             <p id="conversion-note" class="conversion-note">FFmpeg WebAssembly로 MP3를 추출합니다. MP3는 Gemini API로 전송되며 10MB 이하만 지원합니다. API 사용료가 발생할 수 있습니다.</p>
@@ -158,27 +155,63 @@
         </div>
       </section>
 
+      <section id="ai-settings" class="section-block">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">AI CONFIGURATION</p>
+            <h2>AI 설정</h2>
+          </div>
+          <span class="beta-label">기기별 저장</span>
+        </div>
+        <div class="ai-settings-layout">
+          <div class="ai-settings-panel panel">
+            <div class="ai-provider-heading">
+              <div>
+                <p class="eyebrow">변환 AI</p>
+                <h3>Google Gemini</h3>
+                <p>현재 영상 음성 자막 생성과 자막 번역에 Gemini를 사용합니다.</p>
+              </div>
+              <span class="provider-status">사용 가능</span>
+            </div>
+            <label class="ai-key-field" for="gemini-api-key">Gemini API 키
+              <input id="gemini-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
+              <small>저장된 키는 다시 표시하지 않습니다. 새 키를 입력하면 교체됩니다.</small>
+            </label>
+            <div class="ai-settings-actions">
+              <button id="save-ai-settings" class="button button-primary" type="button">이 브라우저에 저장</button>
+              <button id="remove-ai-settings" class="button button-secondary" type="button">저장된 키 삭제</button>
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">API 키 발급</a>
+            </div>
+            <p id="ai-settings-status" class="ai-settings-status" role="status"></p>
+            <p class="security-note">키는 이 브라우저의 로컬 저장소에 암호화 없이 저장되며 같은 기기의 브라우저 프로필에서만 유지됩니다. 폰과 PC 사이에 동기화되지 않습니다. 기기를 공유하거나 공용 기기에서는 저장하지 마세요. 음성과 자막 텍스트는 Gemini로 전송됩니다.</p>
+          </div>
+          <aside class="ai-usage-panel panel">
+            <p class="eyebrow">GEMINI API USAGE</p>
+            <h3>사용량 참고</h3>
+            <div class="ai-usage-stats">
+              <div><span>성공한 요청</span><strong id="gemini-request-count">0회</strong></div>
+              <div><span>입력 토큰</span><strong id="gemini-input-tokens">0</strong></div>
+              <div><span>출력 토큰</span><strong id="gemini-output-tokens">0</strong></div>
+              <div><span>총 토큰</span><strong id="gemini-total-tokens">0</strong></div>
+            </div>
+            <p id="gemini-usage-status" class="ai-usage-note" role="status">이 브라우저에서 API 응답으로 확인된 누적치입니다.</p>
+            <a class="button button-secondary ai-usage-link" href="https://aistudio.google.com/rate-limit?timeRange=last-28-days" target="_blank" rel="noreferrer">Google AI Studio에서 한도 확인 ↗</a>
+            <p class="ai-usage-note">남은 무료 한도·크레딧·청구액은 API에서 조회할 수 없어 표시하지 않습니다. 실제 한도와 청구 정보는 Google AI Studio에서 확인하세요.</p>
+          </aside>
+        </div>
+      </section>
+
       <section id="translation-lab" class="section-block">
         <div class="section-heading">
           <div>
             <p class="eyebrow">TRANSLATION LAB</p>
             <h2>번역 품질 테스트</h2>
           </div>
-          <span class="beta-label">Gemini Flash-Lite · 개인 키 테스트</span>
+          <span class="beta-label">Gemini · AI 설정 키 사용</span>
         </div>
         <div class="translator-layout">
           <div class="translator-panel panel">
-            <div class="translation-provider-row">
-              <label for="translation-provider">번역 AI
-                <select id="translation-provider">
-                  <option value="">AI 선택</option>
-                  <option value="gemini">Gemini Flash-Lite</option>
-                  <option value="deepl">DeepL API · 연결 예정</option>
-                  <option value="openai">OpenAI · 연결 예정</option>
-                </select>
-              </label>
-              <span id="translation-provider-note" class="provider-note">AI를 선택하면 필요한 설정이 표시됩니다.</span>
-            </div>
+            <p class="provider-note">Gemini API 키는 <a href="#ai-settings">AI 설정</a>에서 관리합니다.</p>
             <div class="translator-controls">
               <label for="source-language">원본 언어
                 <select id="source-language" required></select>
@@ -205,35 +238,20 @@ Please take your seats.</textarea>
                 <span id="translation-status" class="field-hint" role="status">번역 AI를 선택해 주세요.</span>
               </label>
             </div>
-            <div id="translation-api-key-row" class="api-key-row" hidden>
-              <label for="api-key">Gemini API 키 <span>키는 저장하지 않고 Google에 직접 전송합니다.</span></label>
-              <div class="api-key-input">
-                <input id="api-key" type="password" autocomplete="off" placeholder="테스트용 API 키 입력">
-                <button id="clear-key" class="text-button" type="button">지우기</button>
-              </div>
-            </div>
             <div class="translate-actions">
-              <p>API 키가 없다면 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>에서 발급할 수 있어요.</p>
+              <p>API 키가 없다면 <a href="#ai-settings">AI 설정</a>에서 등록하세요.</p>
               <button id="translate-button" class="button button-primary" type="button" disabled>번역 테스트 <span aria-hidden="true">↗</span></button>
             </div>
-            <p class="security-note">주의: 이 데모는 서버를 거치지 않습니다. 입력한 자막과 키는 브라우저에서 Google Gemini API로 직접 전송되며, 페이지를 닫으면 저장되지 않습니다. 민감한 내용이나 운영용 키는 입력하지 마세요.</p>
+            <p class="security-note">이 데모는 서버를 거치지 않습니다. 입력한 자막은 브라우저에서 Google Gemini API로 직접 전송됩니다. 민감한 내용은 입력하지 마세요.</p>
           </div>
           <aside class="recommendation-card">
             <p class="eyebrow">AI 추천 · 초기 검토</p>
             <h3>먼저 비교해 볼 조합</h3>
             <div class="recommendation-item">
               <span class="recommendation-number">01</span>
-              <div><strong>Gemini Flash-Lite</strong><p>저비용 테스트의 첫 비교 후보입니다. 이 페이지는 Gemini 3.5 Flash-Lite API에 연결합니다.</p></div>
+              <div><strong>Google Gemini</strong><p>현재 연결된 변환 AI입니다. 음성 자막 생성과 번역에 AI 설정의 키를 사용합니다.</p></div>
             </div>
-            <div class="recommendation-item">
-              <span class="recommendation-number">02</span>
-              <div><strong>DeepL API</strong><p>주요 언어의 자연스러움을 비교할 번역 전문 후보. 서버 프록시가 필요합니다.</p></div>
-            </div>
-            <div class="recommendation-item">
-              <span class="recommendation-number">03</span>
-              <div><strong>OpenAI 소형 모델</strong><p>용어집·자막 문맥 유지 지시를 비교할 대안. 서버에서 API 키를 보호해야 합니다.</p></div>
-            </div>
-            <div class="recommendation-foot">최종 선택은 같은 10분 분량의 자막으로 정확도·자연스러움·비용·응답시간을 비교한 뒤 결정하세요.</div>
+            <div class="recommendation-foot">다른 AI 공급자는 연결이 확인된 뒤 선택할 수 있도록 추가할 예정입니다.</div>
           </aside>
         </div>
       </section>

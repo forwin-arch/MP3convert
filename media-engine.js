@@ -183,7 +183,7 @@ function getResponseText(payload) {
     .trim();
 }
 
-async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, onProgress, onLanguageDetected) {
+async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, onProgress, onLanguageDetected, onUsage) {
   if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
     throw new Error("Gemini 직접 전송은 MP3 10MB 이하만 지원합니다. 영상을 짧은 구간으로 나눠 다시 시도해 주세요.");
   }
@@ -230,6 +230,7 @@ async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, on
   } catch (error) {
     throw new Error(`Gemini 자막 생성 실패: ${error.message}`);
   }
+  onUsage(payload.usageMetadata || null);
 
   const output = getResponseText(payload);
   if (!output) throw new Error("Gemini에서 자막 결과를 받지 못했습니다.");
@@ -254,7 +255,8 @@ async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, on
   if (!requestedLanguage) onLanguageDetected(languageCode);
   return {
     srtText: validateSrt(result.srtText),
-    languageCode
+    languageCode,
+    usageMetadata: payload.usageMetadata || null
   };
 }
 
@@ -262,8 +264,9 @@ export async function transcribeMp3(audioBlob, {
   apiKey,
   languageCode,
   onProgress = () => {},
-  onLanguageDetected = () => {}
+  onLanguageDetected = () => {},
+  onUsage = () => {}
 }) {
   if (!apiKey) throw new Error("Gemini API 키를 입력해 주세요.");
-  return transcribeWithGemini(audioBlob, apiKey, languageCode, onProgress, onLanguageDetected);
+  return transcribeWithGemini(audioBlob, apiKey, languageCode, onProgress, onLanguageDetected, onUsage);
 }

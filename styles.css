@@ -153,10 +153,6 @@ select:disabled { color: #778398; }
 .subtitle-language-controls label { display: grid; min-width: 0; gap: 6px; color: #98a4b9; font-size: 9px; }
 .subtitle-language-controls select { width: 100%; }
 .subtitle-language-controls > span { padding-bottom: 8px; color: #9c8cf1; }
-.subtitle-api-key-row { flex: 1 1 100%; }
-.subtitle-api-key-row label { display: grid; gap: 6px; color: #d7cfff; font-size: 9px; }
-.subtitle-api-key-row input { min-height: 33px; padding: 0 9px; font-size: 10px; }
-.subtitle-api-key-row small { color: #8c98ad; font-size: 8px; line-height: 1.5; }
 .language-detection-status { margin: 0 0 8px; color: #b6a8f4; font-size: 9px; line-height: 1.5; }
 .conversion-note { margin: 0 0 11px; color: #808da2; font-size: 9px; line-height: 1.5; }
 .video-stage { position: relative; display: grid; min-height: 210px; overflow: hidden; place-items: center; border-radius: 9px; background: #0c111c; }
@@ -172,9 +168,6 @@ select:disabled { color: #778398; }
 .inline-message { min-height: 13px; margin: 7px 0 0; color: #f1bd84; font-size: 9px; line-height: 1.5; }
 .translator-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(225px, .75fr); gap: 15px; align-items: start; }
 .translator-panel { padding: 18px; }
-.translation-provider-row { display: flex; align-items: end; gap: 12px; margin-bottom: 15px; }
-.translation-provider-row label { display: grid; min-width: 190px; gap: 6px; color: #9ca8bc; font-size: 10px; font-weight: 600; }
-.translation-provider-row select { min-height: 36px; font-size: 11px; }
 .provider-note { padding-bottom: 9px; color: #7f8ba1; font-size: 9px; line-height: 1.5; }
 .translator-controls { display: flex; align-items: end; gap: 14px; margin-bottom: 15px; }
 .translator-controls label, .text-field, .api-key-row > label { display: grid; gap: 7px; color: #9ca8bc; font-size: 10px; font-weight: 600; }
@@ -207,6 +200,28 @@ select:disabled { color: #778398; }
 .recommendation-item strong { font-size: 10px; }
 .recommendation-item p { margin: 5px 0 0; color: #929db0; font-size: 9px; line-height: 1.65; }
 .recommendation-foot { margin-top: 9px; padding: 10px; border-radius: 8px; background: #242338; color: #a6a2c2; font-size: 9px; line-height: 1.7; }
+.ai-settings-layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(240px, .7fr); gap: 15px; align-items: start; }
+.ai-settings-panel, .ai-usage-panel { padding: 18px; }
+.ai-provider-heading { display: flex; align-items: start; justify-content: space-between; gap: 15px; margin-bottom: 20px; }
+.ai-provider-heading .eyebrow, .ai-usage-panel .eyebrow { margin-bottom: 7px; }
+.ai-provider-heading h3, .ai-usage-panel h3 { margin: 0; font-size: 15px; }
+.ai-provider-heading p:not(.eyebrow) { margin: 6px 0 0; color: #929db0; font-size: 10px; line-height: 1.6; }
+.provider-status { flex: 0 0 auto; padding: 6px 9px; border: 1px solid #31534c; border-radius: 20px; background: #1d3834; color: #87ddc1; font-size: 9px; }
+.ai-key-field { display: grid; gap: 7px; color: #c8d0df; font-size: 10px; font-weight: 600; }
+.ai-key-field input { width: 100%; min-height: 40px; padding: 0 11px; font-size: 11px; }
+.ai-key-field small { color: #8490a5; font-size: 9px; font-weight: 400; line-height: 1.6; }
+.ai-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 14px; }
+.ai-settings-actions .button { min-height: 36px; font-size: 10px; }
+.ai-settings-actions > a { margin-left: auto; color: #b5a3ff; font-size: 10px; text-decoration: underline; text-underline-offset: 3px; }
+.ai-settings-status { min-height: 16px; margin: 13px 0 0; color: #9c8cf1; font-size: 10px; line-height: 1.6; }
+.ai-settings-panel .security-note { margin-top: 8px; }
+.ai-usage-panel h3 { margin-bottom: 14px; }
+.ai-usage-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ai-usage-stats > div { display: grid; gap: 6px; padding: 10px; border: 1px solid #303a50; border-radius: 9px; background: #121a28; }
+.ai-usage-stats span { color: #8490a5; font-size: 9px; }
+.ai-usage-stats strong { color: #e8e4ff; font-size: 12px; }
+.ai-usage-note { margin: 10px 0 0; color: #8490a5; font-size: 9px; line-height: 1.65; }
+.ai-usage-link { width: 100%; min-height: 36px; margin-top: 12px; font-size: 10px; }
 .roadmap { padding-bottom: 26px; }
 .roadmap-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 13px; }
 .roadmap-card { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: #151c2a; }
@@ -240,6 +255,7 @@ select:disabled { color: #778398; }
   .list-heading { margin-top: 0; }
   .video-list { max-height: 180px; }
   .translator-layout { grid-template-columns: 1fr; }
+  .ai-settings-layout { grid-template-columns: 1fr; }
   .recommendation-card { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
   .recommendation-card .eyebrow, .recommendation-card h3, .recommendation-foot { grid-column: 1 / -1; }
   .recommendation-item { padding: 10px 0; }
@@ -251,6 +267,7 @@ select:disabled { color: #778398; }
   .brand-mark { width: 28px; height: 28px; border-radius: 9px; font-size: 16px; }
   .demo-pill { padding: 6px 8px; font-size: 9px; }
   .topbar-link { font-size: 10px; }
+  .topbar .demo-pill { display: none; }
   .hero { min-height: 260px; margin-top: 17px; padding: 24px 20px; }
   .hero h1 { font-size: 29px; }
   .hero-description { max-width: 280px; font-size: 11px; }
@@ -275,8 +292,6 @@ select:disabled { color: #778398; }
   .conversion-settings { align-items: start; }
   .subtitle-language-controls { grid-template-columns: minmax(0, 1fr); }
   .subtitle-language-controls > span { display: none; }
-  .translation-provider-row { align-items: start; flex-direction: column; gap: 5px; }
-  .translation-provider-row label { width: 100%; }
   .provider-note { padding-bottom: 0; }
   .translator-panel { padding: 13px; }
   .translation-columns { grid-template-columns: 1fr; }
@@ -285,6 +300,10 @@ select:disabled { color: #778398; }
   .api-key-row > label { align-items: start; flex-direction: column; gap: 4px; }
   .translate-actions { align-items: start; flex-direction: column; }
   .translate-actions .button { width: 100%; }
+  .ai-settings-panel, .ai-usage-panel { padding: 13px; }
+  .ai-settings-actions { align-items: stretch; }
+  .ai-settings-actions .button { flex: 1 1 100%; }
+  .ai-settings-actions > a { margin: 2px 0 0; }
   .recommendation-card { display: block; }
   .recommendation-item { padding: 12px 0; }
   .roadmap-grid { grid-template-columns: 1fr; gap: 9px; }

@@ -22,7 +22,6 @@ const sourceText = document.querySelector("#source-text");
 const translatedText = document.querySelector("#translated-text");
 const sourceLanguageSelect = document.querySelector("#source-language");
 const targetLanguageSelect = document.querySelector("#target-language");
-const apiKeyInput = document.querySelector("#api-key");
 const translateButton = document.querySelector("#translate-button");
 const translationStatus = document.querySelector("#translation-status");
 const characterCount = document.querySelector("#character-count");
@@ -32,11 +31,19 @@ const detectedLanguageStatus = document.querySelector("#detected-language-status
 const subtitleTranslationNote = document.querySelector("#subtitle-translation-note");
 const detectedSourceLanguageNote = document.querySelector("#detected-source-language-note");
 const useDetectedSourceLanguageButton = document.querySelector("#use-detected-source-language");
-const subtitleApiKeyInput = document.querySelector("#subtitle-api-key");
-const translationProvider = document.querySelector("#translation-provider");
-const translationProviderNote = document.querySelector("#translation-provider-note");
-const translationApiKeyRow = document.querySelector("#translation-api-key-row");
+const geminiApiKeyInput = document.querySelector("#gemini-api-key");
+const saveAiSettingsButton = document.querySelector("#save-ai-settings");
+const removeAiSettingsButton = document.querySelector("#remove-ai-settings");
+const aiSettingsStatus = document.querySelector("#ai-settings-status");
+const geminiRequestCount = document.querySelector("#gemini-request-count");
+const geminiInputTokens = document.querySelector("#gemini-input-tokens");
+const geminiOutputTokens = document.querySelector("#gemini-output-tokens");
+const geminiTotalTokens = document.querySelector("#gemini-total-tokens");
+const geminiUsageStatus = document.querySelector("#gemini-usage-status");
+const subtitleAiSettingsHint = document.querySelector("#subtitle-ai-settings-hint");
 
+const AI_SETTINGS_STORAGE_KEY = "subly.ai-settings.v1";
+const GEMINI_USAGE_STORAGE_KEY = "subly.gemini-usage.v1";
 const videos = [];
 let activeVideoId = null;
 let playerObjectUrl = null;
@@ -45,6 +52,161 @@ let conversionInProgress = false;
 let conversionTimer = null;
 let translationInProgress = false;
 let lastDetectedLanguageCode = null;
+let geminiApiKey = "";
+let geminiUsage = {
+  requestCount: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  totalTokens: 0
+};
+let settingsStorageError = "";
+let usageStorageError = "";
+
+function readStoredApiKey() {
+  try {
+    const stored = window.localStorage.getItem(AI_SETTINGS_STORAGE_KEY);
+    if (!stored) return "";
+    const settings = JSON.parse(stored);
+    if (!settings || typeof settings.geminiApiKey !== "string") {
+      throw new Error("저장된 키 설정 형식이 올바르지 않습니다.");
+    }
+    return settings.geminiApiKey.trim();
+  } catch (error) {
+    settingsStorageError = error.message;
+    return "";
+  }
+}
+
+function readStoredGeminiUsage() {
+  try {
+    const stored = window.localStorage.getItem(GEMINI_USAGE_STORAGE_KEY);
+    if (!stored) return geminiUsage;
+    const usage = JSON.parse(stored);
+    const countOrZero = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    return {
+      requestCount: countOrZero(usage.requestCount),
+      inputTokens: countOrZero(usage.inputTokens),
+      outputTokens: countOrZero(usage.outputTokens),
+      totalTokens: countOrZero(usage.totalTokens)
+    };
+  } catch (error) {
+    usageStorageError = error.message;
+    return geminiUsage;
+  }
+}
+
+function formatUsageCount(value) {
+  return value.toLocaleString("ko-KR");
+}
+
+function renderGeminiUsage() {
+  geminiRequestCount.textContent = `${formatUsageCount(geminiUsage.requestCount)}회`;
+  geminiInputTokens.textContent = formatUsageCount(geminiUsage.inputTokens);
+  geminiOutputTokens.textContent = formatUsageCount(geminiUsage.outputTokens);
+  geminiTotalTokens.textContent = formatUsageCount(geminiUsage.totalTokens);
+  geminiUsageStatus.textContent = usageStorageError
+    ? `사용량 기록을 저장하지 못했습니다: ${usageStorageError}`
+    : "이 브라우저에서 API 응답으로 확인된 누적치입니다. 계정 전체 사용량이나 잔여 한도는 아닙니다.";
+}
+
+function updateAiSettingsHint() {
+  const link = document.createElement("a");
+  link.href = "#ai-settings";
+  link.textContent = hasGeminiApiKey() ? "AI 설정 관리" : "AI 설정에서 API 키 등록";
+  subtitleAiSettingsHint.replaceChildren(
+    document.createTextNode(hasGeminiApiKey() ? "변환 AI: Gemini · API 키가 설정되어 있습니다. " : "변환 AI: Gemini · "),
+    link
+  );
+  removeAiSettingsButton.disabled = !hasGeminiApiKey();
+}
+
+function recordGeminiUsage(metadata) {
+  const countOrZero = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  geminiUsage = {
+    requestCount: geminiUsage.requestCount + 1,
+    inputTokens: geminiUsage.inputTokens + countOrZero(metadata && metadata.promptTokenCount),
+    outputTokens: geminiUsage.outputTokens + countOrZero(metadata && metadata.candidatesTokenCount),
+    totalTokens: geminiUsage.totalTokens + countOrZero(metadata && metadata.totalTokenCount)
+  };
+  try {
+    window.localStorage.setItem(GEMINI_USAGE_STORAGE_KEY, JSON.stringify(geminiUsage));
+    usageStorageError = "";
+  } catch (error) {
+    usageStorageError = error.message;
+  }
+  renderGeminiUsage();
+}
+
+function hasGeminiApiKey() {
+  return Boolean(geminiApiKey);
+}
+
+function openAiSettings(message) {
+  if (message) aiSettingsStatus.textContent = message;
+  window.location.hash = "ai-settings";
+  updateMainNavigation();
+  document.querySelector("#ai-settings").scrollIntoView({ behavior: "smooth" });
+  geminiApiKeyInput.focus();
+}
+
+function updateMainNavigation() {
+  const activeHash = window.location.hash || "#workspace";
+  document.querySelectorAll(".main-nav .nav-link").forEach((link) => {
+    link.classList.toggle("active", link.getAttribute("href") === activeHash);
+  });
+}
+
+geminiApiKey = readStoredApiKey();
+geminiUsage = readStoredGeminiUsage();
+aiSettingsStatus.textContent = settingsStorageError
+  ? `AI 설정을 읽지 못했습니다: ${settingsStorageError}`
+  : hasGeminiApiKey()
+    ? "Gemini API 키가 이 브라우저에 저장되어 있습니다. 보안을 위해 입력창에는 표시하지 않습니다."
+    : "Gemini API 키가 설정되지 않았습니다. 키를 등록한 뒤 변환을 시작하세요.";
+updateAiSettingsHint();
+renderGeminiUsage();
+window.addEventListener("hashchange", updateMainNavigation);
+updateMainNavigation();
+
+saveAiSettingsButton.addEventListener("click", () => {
+  const apiKey = geminiApiKeyInput.value.trim();
+  if (!apiKey) {
+    aiSettingsStatus.textContent = "저장할 Gemini API 키를 입력해 주세요.";
+    geminiApiKeyInput.focus();
+    return;
+  }
+  try {
+    window.localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify({
+      provider: "gemini",
+      geminiApiKey: apiKey
+    }));
+    geminiApiKey = apiKey;
+    geminiApiKeyInput.value = "";
+    settingsStorageError = "";
+    aiSettingsStatus.textContent = "Gemini API 키를 이 브라우저에 저장했습니다.";
+    updateAiSettingsHint();
+    updateTranslationSelection();
+    renderVideos();
+  } catch (error) {
+    aiSettingsStatus.textContent = `API 키를 저장하지 못했습니다: ${error.message}`;
+  }
+});
+
+removeAiSettingsButton.addEventListener("click", () => {
+  if (!hasGeminiApiKey()) return;
+  if (!window.confirm("이 브라우저에 저장된 Gemini API 키를 삭제할까요?")) return;
+  try {
+    window.localStorage.removeItem(AI_SETTINGS_STORAGE_KEY);
+    geminiApiKey = "";
+    settingsStorageError = "";
+    aiSettingsStatus.textContent = "저장된 Gemini API 키를 삭제했습니다.";
+    updateAiSettingsHint();
+    updateTranslationSelection();
+    renderVideos();
+  } catch (error) {
+    aiSettingsStatus.textContent = `저장된 API 키를 삭제하지 못했습니다: ${error.message}`;
+  }
+});
 
 function populateLanguageOptions(select, { placeholder, autoDetect = false } = {}) {
   select.replaceChildren();
@@ -128,7 +290,6 @@ function updateSubtitleTranslationSettings() {
 function setSubtitleConversionControlsDisabled(disabled) {
   transcriptionLanguage.disabled = disabled;
   subtitleTargetLanguage.disabled = disabled;
-  subtitleApiKeyInput.disabled = disabled;
 }
 
 function showDetectedLanguage(code) {
@@ -236,9 +397,13 @@ function renderVideos() {
     generate.className = "video-action";
     generate.textContent = entry.processing
       ? "변환 중…"
-      : entry.subtitles.length ? "다시 변환" : "변환 시작";
+      : hasGeminiApiKey()
+        ? entry.subtitles.length ? "다시 변환" : "변환 시작"
+        : "AI 설정";
     generate.disabled = conversionInProgress || !canSaveBesideVideo;
-    generate.title = canSaveBesideVideo ? "" : "SRT를 영상 폴더에 저장하려면 영상 폴더 열기로 불러오세요.";
+    generate.title = !hasGeminiApiKey()
+      ? "변환을 시작하려면 Gemini API 키를 설정하세요."
+      : canSaveBesideVideo ? "" : "SRT를 영상 폴더에 저장하려면 영상 폴더 열기로 불러오세요.";
     generate.addEventListener("click", () => runSubtitleGeneration(entry.id));
 
     const remove = document.createElement("button");
@@ -409,16 +574,17 @@ async function runSubtitleGeneration(id) {
     return;
   }
 
-  const apiKey = subtitleApiKeyInput.value.trim();
+  const apiKey = geminiApiKey;
   const targetLanguageCode = subtitleTargetLanguage.value;
+  if (!apiKey) {
+    subtitleStatus.textContent = "변환 전에 Gemini AI 설정이 필요합니다.";
+    playerMessage.textContent = "Gemini API 키를 저장한 뒤 다시 변환해 주세요.";
+    openAiSettings("변환을 시작하려면 먼저 Gemini API 키를 등록해 주세요.");
+    return;
+  }
   if (!targetLanguageCode) {
     subtitleStatus.textContent = "변환 언어를 선택해 주세요.";
     subtitleTargetLanguage.focus();
-    return;
-  }
-  if (!apiKey) {
-    subtitleStatus.textContent = "Gemini API 키를 입력해 주세요.";
-    subtitleApiKeyInput.focus();
     return;
   }
   if (transcriptionLanguage.value === "auto") {
@@ -451,7 +617,8 @@ async function runSubtitleGeneration(id) {
         apiKey,
         languageCode: transcriptionLanguage.value,
         onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
-        onLanguageDetected: showDetectedLanguage
+        onLanguageDetected: showDetectedLanguage,
+        onUsage: recordGeminiUsage
       });
     }
     audioBlob = null;
@@ -647,24 +814,11 @@ uploadZone.addEventListener("drop", (event) => {
 
 updateTranscriptionLanguageStatus();
 
-translationProvider.addEventListener("change", () => {
-  const isGemini = translationProvider.value === "gemini";
-  translationApiKeyRow.hidden = !isGemini;
-  if (!isGemini) apiKeyInput.value = "";
-  translationProviderNote.textContent = isGemini
-    ? "테스트 키는 저장되지 않고 Google에 직접 전송됩니다."
-    : translationProvider.value
-      ? "이 데모에서 실제 연결된 텍스트 번역기는 Gemini뿐입니다."
-      : "AI를 선택하면 필요한 설정이 표시됩니다.";
-  updateTranslationSelection();
-});
-
 function updateTranslationButton() {
   const sourceLanguage = sourceLanguageSelect.value;
   const targetLanguage = targetLanguageSelect.value;
   const languagesSelected = Boolean(sourceLanguage && targetLanguage);
   translateButton.disabled = translationInProgress
-    || translationProvider.value !== "gemini"
     || !languagesSelected;
   if (!translationInProgress) {
     translateButton.innerHTML = sourceLanguage && sourceLanguage === targetLanguage
@@ -680,8 +834,8 @@ function updateTranslationSelection() {
   const sourceLanguage = sourceLanguageSelect.value;
   const targetLanguage = targetLanguageSelect.value;
   const languagesSelected = Boolean(sourceLanguage && targetLanguage);
-  if (translationProvider.value !== "gemini") {
-    translationStatus.textContent = "번역 AI를 선택해 주세요.";
+  if (!hasGeminiApiKey()) {
+    translationStatus.textContent = "먼저 AI 설정에서 Gemini API 키를 등록해 주세요.";
   } else if (!languagesSelected) {
     translationStatus.textContent = "원본 언어와 번역 언어를 모두 선택해 주세요.";
   } else if (sourceLanguage === targetLanguage) {
@@ -715,6 +869,7 @@ async function requestGeminiText(apiKey, instruction, text) {
     .map((part) => part.text || "")
     .join("")
     .trim();
+  recordGeminiUsage(payload.usageMetadata || null);
   if (!output) throw new Error("Gemini에서 번역 결과를 받지 못했습니다.");
   return output;
 }
@@ -772,16 +927,7 @@ sourceText.addEventListener("input", () => {
 });
 characterCount.textContent = sourceText.value.length.toLocaleString("ko-KR");
 
-document.querySelector("#clear-key").addEventListener("click", () => {
-  apiKeyInput.value = "";
-  apiKeyInput.focus();
-});
-
 translateButton.addEventListener("click", async () => {
-  if (translationProvider.value !== "gemini") {
-    translationStatus.textContent = "먼저 Gemini Flash-Lite를 선택해 주세요.";
-    return;
-  }
   const sourceLanguageCode = sourceLanguageSelect.value;
   const targetLanguageCode = targetLanguageSelect.value;
   if (!sourceLanguageCode || !targetLanguageCode) {
@@ -791,11 +937,11 @@ translateButton.addEventListener("click", async () => {
   }
   const sourceLanguage = getLanguageByCode(sourceLanguageCode).name;
   const targetLanguage = getLanguageByCode(targetLanguageCode).name;
-  const apiKey = apiKeyInput.value.trim();
+  const apiKey = geminiApiKey;
   const text = sourceText.value.trim();
   if (!apiKey) {
-    translationStatus.textContent = "먼저 Gemini API 키를 입력해 주세요.";
-    apiKeyInput.focus();
+    translationStatus.textContent = "먼저 AI 설정에서 Gemini API 키를 등록해 주세요.";
+    openAiSettings("번역 테스트를 시작하려면 Gemini API 키를 등록해 주세요.");
     return;
   }
   if (!text) {
