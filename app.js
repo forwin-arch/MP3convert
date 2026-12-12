@@ -6,17 +6,17 @@ import {
 } from "./language-catalog.js";
 import {
   createVideoAudioCapture,
-  extractMp3,
-  STREAMING_CAPTURE_THRESHOLD_BYTES,
   transcribeAudio
 } from "./media-engine.js";
 
 const videoInput = document.querySelector("#video-input");
 const subtitleInput = document.querySelector("#subtitle-input");
 const downloadSubtitleButton = document.querySelector("#download-subtitle-button");
+const stopSubtitleButton = document.querySelector("#stop-subtitle-button");
 const videoList = document.querySelector("#video-list");
 const videoPlayer = document.querySelector("#video-player");
 const playerPlaceholder = document.querySelector("#player-placeholder");
+const liveSubtitlePreview = document.querySelector("#live-subtitle-preview");
 const activeVideoName = document.querySelector("#active-video-name");
 const subtitleSelect = document.querySelector("#subtitle-select");
 const subtitleStatus = document.querySelector("#subtitle-status");
@@ -48,6 +48,7 @@ const subtitleAiSettingsHint = document.querySelector("#subtitle-ai-settings-hin
 
 const AI_SETTINGS_STORAGE_KEY = "subly.ai-settings.v1";
 const GEMINI_USAGE_STORAGE_KEY = "subly.gemini-usage.v1";
+const LIVE_TRANSLATION_SEGMENT_SECONDS = 15;
 const videos = [];
 let activeVideoId = null;
 let playerObjectUrl = null;
@@ -293,11 +294,11 @@ function updateSubtitleTranslationSettings() {
   const targetCode = subtitleTargetLanguage.value;
 
   if (sourceCode === "auto") {
-    subtitleTranslationNote.textContent = "Gemini 음성 인식에는 API 키가 필요합니다. 변환 언어가 다르면 같은 키로 번역합니다.";
+    subtitleTranslationNote.textContent = "Gemini가 원본 언어를 감지하고 선택한 변환 언어 자막을 15초 구간별로 생성합니다.";
   } else if (sourceCode === targetCode) {
-    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 원어 자막을 Gemini로 생성합니다. 별도 번역 요청은 생략하지만 음성 인식용 API 키는 필요합니다.`;
+    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성에서 같은 언어의 자막을 15초 구간별로 생성합니다.`;
   } else {
-    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성을 인식한 뒤 ${getLanguageLabel(targetCode)} 자막으로 번역합니다.`;
+    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성을 인식해 ${getLanguageLabel(targetCode)} 자막으로 15초 구간별 번역합니다.`;
   }
 }
 
@@ -318,13 +319,22 @@ function showDetectedLanguage(code) {
 
 transcriptionLanguage.addEventListener("change", () => {
   for (const entry of videos) {
-    if (entry.pendingTranscription && entry.pendingTranscription.languageCode !== transcriptionLanguage.value) {
-      entry.pendingTranscription = null;
+    if (entry.pendingLiveTranslation
+        && entry.pendingLiveTranslation.languageCode !== transcriptionLanguage.value) {
+      entry.pendingLiveTranslation = null;
     }
   }
   updateTranscriptionLanguageStatus();
 });
-subtitleTargetLanguage.addEventListener("change", updateSubtitleTranslationSettings);
+subtitleTargetLanguage.addEventListener("change", () => {
+  for (const entry of videos) {
+    if (entry.pendingLiveTranslation
+        && entry.pendingLiveTranslation.targetLanguageCode !== subtitleTargetLanguage.value) {
+      entry.pendingLiveTranslation = null;
+    }
+  }
+  updateSubtitleTranslationSettings();
+});
 useDetectedSourceLanguageButton.addEventListener("click", () => {
   if (!lastDetectedLanguageCode) return;
   sourceLanguageSelect.value = lastDetectedLanguageCode;
@@ -342,7 +352,8 @@ function createVideoEntry(file) {
     file,
     subtitles: [],
     processing: false,
-    pendingTranscription: null,
+    pendingLiveTranslation: null,
+    stopRequested: false,
     progressMessage: "",
     startedAt: null,
     etaSeconds: null,
@@ -401,10 +412,12 @@ function renderVideos() {
     generate.type = "button";
     generate.className = "video-action";
     generate.textContent = entry.processing
-      ? "변환 중…"
+      ? "실시간 번역 중…"
       : !aiConfigured
         ? "AI 설정"
-        : entry.subtitles.length ? "다시 변환" : "변환 시작";
+          : entry.pendingLiveTranslation
+            ? "이어 번역"
+            : entry.subtitles.length ? "다시 번역" : "실시간 번역 시작";
     generate.disabled = conversionInProgress;
     generate.title = !aiConfigured ? "변환을 시작하려면 Gemini API 키를 설정하세요." : "";
     generate.addEventListener("click", () => runSubtitleGeneration(entry.id));
@@ -497,6 +510,8 @@ function selectVideo(id) {
 
   activeVideoId = id;
   playerMessage.textContent = "";
+  liveSubtitlePreview.hidden = true;
+  liveSubtitlePreview.textContent = "";
   activeVideoName.textContent = entry.file.name;
   playerPlaceholder.classList.add("hidden");
 
@@ -524,6 +539,8 @@ function removeVideo(id) {
     videoPlayer.load();
     activeVideoId = null;
     activeVideoName.textContent = "영상 선택 대기 중";
+    liveSubtitlePreview.hidden = true;
+    liveSubtitlePreview.textContent = "";
     playerPlaceholder.classList.remove("hidden");
     subtitleSelect.replaceChildren(new Option("자막 없음", ""));
     subtitleSelect.disabled = true;
@@ -605,24 +622,69 @@ function mergeSrtSegments(segments) {
   }).filter(Boolean).join("\n\n");
 }
 
-async function transcribeLargeVideo(entry, apiKey) {
-  const pending = entry.pendingTranscription && Array.isArray(entry.pendingTranscription.segments)
-    ? entry.pendingTranscription
+async function waitForVideoMetadata() {
+  if (videoPlayer.error) throw new Error("영상 정보를 읽지 못했습니다.");
+  if (videoPlayer.readyState >= 1) return;
+  await new Promise((resolve, reject) => {
+    const cleanup = () => {
+      videoPlayer.removeEventListener("loadedmetadata", onLoaded);
+      videoPlayer.removeEventListener("error", onError);
+    };
+    const onLoaded = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error("영상 정보를 읽지 못했습니다."));
+    };
+    videoPlayer.addEventListener("loadedmetadata", onLoaded, { once: true });
+    videoPlayer.addEventListener("error", onError, { once: true });
+  });
+}
+
+function getSrtDialoguePreview(srtText) {
+  return srtText.split(/\n\s*\n/)
+    .map((block) => block.split("\n").slice(2).join(" ").trim())
+    .filter(Boolean)
+    .slice(-5)
+    .join("\n");
+}
+
+async function transcribeLiveVideo(entry, apiKey, targetLanguageCode) {
+  await waitForVideoMetadata();
+  const pending = entry.pendingLiveTranslation
+      && entry.pendingLiveTranslation.targetLanguageCode === targetLanguageCode
+    ? entry.pendingLiveTranslation
     : {
       languageCode: transcriptionLanguage.value === "auto" ? null : transcriptionLanguage.value,
+      targetLanguageCode,
+      startAtSeconds: videoPlayer.currentTime,
       segments: [],
-      complete: false
+      subtitleIndex: -1,
+      complete: false,
+      srtText: ""
     };
   const lastSegment = pending.segments[pending.segments.length - 1];
-  const startAtSeconds = lastSegment ? lastSegment.endTime : 0;
+  const startAtSeconds = lastSegment ? lastSegment.endTime : pending.startAtSeconds;
+  if (Number.isFinite(videoPlayer.duration) && startAtSeconds >= videoPlayer.duration - 0.05) {
+    throw new Error("현재 위치 뒤에 번역할 영상 구간이 없습니다. 재생 위치를 앞으로 옮겨 주세요.");
+  }
+
   const capture = createVideoAudioCapture(videoPlayer, {
     startAtSeconds,
+    segmentSeconds: LIVE_TRANSLATION_SEGMENT_SECONDS,
+    restorePosition: false,
     onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds)
   });
+  entry.pendingLiveTranslation = pending;
+  if (entry.id === activeVideoId) {
+    liveSubtitlePreview.hidden = false;
+    liveSubtitlePreview.textContent = `현재 위치 ${formatDuration(startAtSeconds)}부터 ${LIVE_TRANSLATION_SEGMENT_SECONDS}초 단위로 번역합니다.`;
+  }
 
-  entry.pendingTranscription = pending;
   try {
-    while (!pending.complete) {
+    while (!entry.stopRequested) {
       const segment = await capture.nextSegment();
       if (!segment) {
         pending.complete = true;
@@ -632,6 +694,7 @@ async function transcribeLargeVideo(entry, apiKey) {
       const transcription = await transcribeAudio(segment.audioBlob, {
         apiKey,
         languageCode: pending.languageCode || transcriptionLanguage.value,
+        targetLanguageCode,
         onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
         onLanguageDetected: (languageCode) => {
           pending.languageCode = languageCode;
@@ -645,9 +708,41 @@ async function transcribeLargeVideo(entry, apiKey) {
         endTime: segment.endTime,
         srtText: transcription.srtText
       });
+      if (Number.isFinite(videoPlayer.duration)
+          && segment.endTime >= videoPlayer.duration - 0.05) {
+        pending.complete = true;
+      }
+      pending.srtText = mergeSrtSegments(pending.segments);
+
+      let subtitle = pending.subtitleIndex >= 0
+        ? entry.subtitles[pending.subtitleIndex]
+        : null;
+      if (!subtitle) {
+        const baseName = entry.file.name.replace(/\.[^.]+$/, "");
+        subtitle = {
+          blob: null,
+          srtBlob: null,
+          language: targetLanguageCode,
+          name: `${baseName}.${targetLanguageCode}.srt`
+        };
+        entry.subtitles.push(subtitle);
+        pending.subtitleIndex = entry.subtitles.length - 1;
+      }
+      subtitle.blob = new Blob([srtToVtt(pending.srtText)], { type: "text/vtt;charset=utf-8" });
+      subtitle.srtBlob = new Blob([pending.srtText], { type: "application/x-subrip;charset=utf-8" });
+
+      if (entry.id === activeVideoId) {
+        updateSubtitleMenu(entry);
+        subtitleSelect.value = String(pending.subtitleIndex);
+        attachSelectedSubtitle();
+        liveSubtitlePreview.hidden = false;
+        liveSubtitlePreview.textContent = `최근 번역 구간 ${formatDuration(segment.startTime)}–${formatDuration(segment.endTime)}\n${getSrtDialoguePreview(transcription.srtText)}`;
+        subtitleStatus.textContent = `${getLanguageLabel(targetLanguageCode)} 실시간 번역 · ${pending.segments.length}개 구간`;
+        playerMessage.textContent = `현재 위치 ${formatDuration(segment.startTime)}부터 번역 자막을 SRT에 누적했습니다.`;
+      }
       reportConversionProgress(
         entry,
-        `오디오 ${pending.segments.length}구간 자막 생성 완료`,
+        `${pending.segments.length}개 구간 번역 완료 · ${formatDuration(segment.endTime)}까지`,
         null
       );
     }
@@ -656,10 +751,23 @@ async function transcribeLargeVideo(entry, apiKey) {
   }
 
   if (!pending.segments.length) {
-    throw new Error("영상에서 처리할 오디오 구간을 만들지 못했습니다.");
+    if (entry.stopRequested) {
+      return {
+        srtText: "",
+        languageCode: pending.languageCode,
+        stopped: true,
+        complete: false
+      };
+    }
+    throw new Error("번역 결과가 없습니다. 재생 위치를 확인하고 다시 시도해 주세요.");
   }
-  pending.srtText = mergeSrtSegments(pending.segments);
-  return pending;
+  if (pending.complete) entry.pendingLiveTranslation = null;
+  return {
+    srtText: pending.srtText,
+    languageCode: pending.languageCode,
+    stopped: entry.stopRequested && !pending.complete,
+    complete: pending.complete
+  };
 }
 
 function parseSubtitle(file, contents) {
@@ -707,7 +815,7 @@ async function runSubtitleGeneration(id) {
     subtitleTargetLanguage.focus();
     return;
   }
-  if (transcriptionLanguage.value === "auto" && !entry.pendingTranscription) {
+  if (transcriptionLanguage.value === "auto" && !entry.pendingLiveTranslation) {
     lastDetectedLanguageCode = null;
     useDetectedSourceLanguageButton.disabled = true;
     detectedLanguageStatus.textContent = "Gemini가 이번 영상의 원본 언어를 자동 감지하는 중입니다.";
@@ -716,73 +824,36 @@ async function runSubtitleGeneration(id) {
 
   conversionInProgress = true;
   entry.processing = true;
+  entry.stopRequested = false;
   setSubtitleConversionControlsDisabled(true);
-  entry.progressMessage = "작업 준비 중...";
+  entry.progressMessage = "실시간 번역 준비 중...";
   entry.startedAt = Date.now();
   entry.etaSeconds = null;
   entry.etaUpdatedAt = null;
+  stopSubtitleButton.hidden = false;
+  stopSubtitleButton.disabled = false;
+  stopSubtitleButton.textContent = "중지";
   playerMessage.textContent = "";
   window.clearInterval(conversionTimer);
   conversionTimer = window.setInterval(() => updateConversionStatus(entry), 1000);
   renderVideos();
 
-  let audioBlob = null;
   try {
-    let transcription = entry.pendingTranscription;
-    if (transcription && Array.isArray(transcription.segments)) {
-      reportConversionProgress(entry, "저장된 오디오 구간 인식 결과를 불러오는 중...", null);
-      if (!transcription.complete) {
-        transcription = await transcribeLargeVideo(entry, apiKey);
-      } else {
-        transcription.srtText = mergeSrtSegments(transcription.segments);
-      }
-    } else if (transcription) {
-      reportConversionProgress(entry, "저장된 원어 인식 결과를 불러오는 중...", null);
-    } else if (entry.file.size >= STREAMING_CAPTURE_THRESHOLD_BYTES) {
-      transcription = await transcribeLargeVideo(entry, apiKey);
-    } else {
-      audioBlob = await extractMp3(entry.file, (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds));
-      transcription = await transcribeAudio(audioBlob, {
-        apiKey,
-        languageCode: transcriptionLanguage.value,
-        onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
-        onLanguageDetected: showDetectedLanguage,
-        onUsage: recordGeminiUsage
-      });
-    }
-    audioBlob = null;
-
-    const sourceLanguageCode = transcription.languageCode;
-    entry.pendingTranscription = transcription;
-    let srtText = transcription.srtText;
-    if (sourceLanguageCode !== targetLanguageCode) {
-      reportConversionProgress(
-        entry,
-        `${getLanguageLabel(sourceLanguageCode)} 자막을 ${getLanguageLabel(targetLanguageCode)}로 번역 중...`,
-        null
-      );
-      srtText = await translateSrtWithGemini(srtText, sourceLanguageCode, targetLanguageCode, apiKey);
-    }
-    const baseName = entry.file.name.replace(/\.[^.]+$/, "");
-    const subtitleName = `${baseName}.${targetLanguageCode}.srt`;
-    const vttBlob = new Blob([srtToVtt(srtText)], { type: "text/vtt;charset=utf-8" });
-    const srtBlob = new Blob([srtText], { type: "application/x-subrip;charset=utf-8" });
-
-    entry.subtitles.push({
-      blob: vttBlob,
-      srtBlob,
-      language: targetLanguageCode,
-      name: subtitleName
-    });
-    entry.pendingTranscription = null;
-    entry.progressMessage = "자막 변환 완료";
-
+    const result = await transcribeLiveVideo(entry, apiKey, targetLanguageCode);
+    entry.progressMessage = result.stopped
+      ? "실시간 번역 중지됨"
+      : "실시간 번역 완료";
     if (entry.id === activeVideoId) {
-      updateSubtitleMenu(entry);
-      subtitleSelect.value = String(entry.subtitles.length - 1);
-      attachSelectedSubtitle();
-      subtitleStatus.textContent = `${getLanguageLabel(targetLanguageCode)} 자막 변환이 완료됐어요.`;
-      playerMessage.textContent = `${subtitleName} 생성 완료. SRT 다운로드 버튼으로 파일을 저장하세요.`;
+      subtitleStatus.textContent = result.stopped
+        ? result.srtText
+          ? `${getLanguageLabel(targetLanguageCode)} 자막 일부를 저장하고 중지했습니다.`
+          : "번역을 중지했습니다. 생성된 자막은 아직 없습니다."
+        : `${getLanguageLabel(targetLanguageCode)} 실시간 번역이 완료됐어요.`;
+      playerMessage.textContent = result.stopped
+        ? result.srtText
+          ? "현재까지 생성한 SRT는 다운로드할 수 있습니다. 다시 시작하면 마지막 완료 구간부터 이어집니다."
+          : "다시 시작하면 현재 재생 위치부터 번역합니다."
+        : "생성한 SRT는 다운로드 버튼으로 저장할 수 있습니다.";
     }
   } catch (error) {
     entry.progressMessage = `실패: ${error.message}`;
@@ -790,15 +861,24 @@ async function runSubtitleGeneration(id) {
       detectedLanguageStatus.textContent = "Gemini 자동 감지 또는 자막 생성에 실패했습니다. 아래 오류를 확인해 주세요.";
     }
     if (entry.id === activeVideoId) {
-      subtitleStatus.textContent = "자막 생성에 실패했습니다.";
-      playerMessage.textContent = error.message;
+      subtitleStatus.textContent = entry.pendingLiveTranslation
+        && entry.pendingLiveTranslation.segments.length
+        ? "실시간 번역이 중단됐습니다. 완료된 구간은 SRT로 저장할 수 있습니다."
+        : "실시간 번역에 실패했습니다.";
+      playerMessage.textContent = entry.pendingLiveTranslation
+        && entry.pendingLiveTranslation.segments.length
+        ? `${error.message} 완료된 구간의 SRT는 다운로드 버튼에서 받을 수 있습니다.`
+        : error.message;
     }
   } finally {
-    audioBlob = null;
     window.clearInterval(conversionTimer);
     conversionTimer = null;
     entry.processing = false;
+    entry.stopRequested = false;
     conversionInProgress = false;
+    stopSubtitleButton.hidden = true;
+    stopSubtitleButton.disabled = false;
+    stopSubtitleButton.textContent = "중지";
     setSubtitleConversionControlsDisabled(false);
     renderVideos();
   }
@@ -848,6 +928,22 @@ downloadSubtitleButton.addEventListener("click", () => {
   const selectedIndex = Number.parseInt(subtitleSelect.value, 10);
   const subtitle = entry && Number.isInteger(selectedIndex) ? entry.subtitles[selectedIndex] : null;
   if (subtitle && subtitle.srtBlob) downloadSrt(subtitle.name, subtitle.srtBlob);
+});
+stopSubtitleButton.addEventListener("click", () => {
+  const entry = videos.find((video) => video.id === activeVideoId);
+  if (!entry || !entry.processing || entry.stopRequested) return;
+  entry.stopRequested = true;
+  stopSubtitleButton.disabled = true;
+  stopSubtitleButton.textContent = "현재 구간 처리 중…";
+  subtitleStatus.textContent = "현재 15초 구간의 번역이 끝나면 중지합니다.";
+});
+stopSubtitleButton.addEventListener("click", () => {
+  const entry = videos.find((video) => video.id === activeVideoId);
+  if (!entry || !entry.processing || entry.stopRequested) return;
+  entry.stopRequested = true;
+  stopSubtitleButton.disabled = true;
+  stopSubtitleButton.textContent = "현재 구간 처리 중…";
+  subtitleStatus.textContent = "현재 15초 구간의 번역이 끝나면 중지합니다.";
 });
 videoPlayer.addEventListener("error", () => {
   if (!videoPlayer.src) return;

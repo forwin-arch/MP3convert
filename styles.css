@@ -160,6 +160,7 @@ select:disabled { color: #778398; }
 .player-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px; color: #8692a8; font-size: 10px; pointer-events: none; }
 .player-placeholder.hidden { display: none; }
 .placeholder-play { display: grid; width: 40px; height: 40px; place-items: center; padding-left: 3px; border: 1px solid #465169; border-radius: 50%; color: #ac9aff; font-size: 11px; }
+.live-subtitle-preview { margin: 10px 0 0; padding: 9px 11px; border-left: 2px solid #9c8cf1; border-radius: 0 6px 6px 0; background: #171d2d; color: #eeeaff; font-size: 11px; line-height: 1.6; white-space: pre-line; }
 .player-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
 .player-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: end; gap: 6px; }
 .status-text { color: #8c98ad; font-size: 9px; line-height: 1.5; }

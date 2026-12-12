@@ -13,8 +13,6 @@ let ffmpegProgressHandler = null;
 let ffmpegProgressStartedAt = null;
 const mediaElementAudioGraphs = new WeakMap();
 
-export const STREAMING_CAPTURE_THRESHOLD_BYTES = 256 * 1024 * 1024;
-
 async function getFfmpeg() {
   if (ffmpegInstance && ffmpegInstance.loaded) return ffmpegInstance;
   if (ffmpegLoadPromise) return ffmpegLoadPromise;
@@ -158,6 +156,7 @@ function waitForVideoSegment(videoElement, startTime, segmentSeconds, onProgress
 export function createVideoAudioCapture(videoElement, {
   startAtSeconds = 0,
   segmentSeconds = DEFAULT_CAPTURE_SEGMENT_SECONDS,
+  restorePosition = true,
   onProgress = () => {}
 } = {}) {
   if (typeof MediaRecorder === "undefined") {
@@ -171,6 +170,7 @@ export function createVideoAudioCapture(videoElement, {
   const audioGraph = getMediaElementAudioGraph(videoElement);
   const originalCurrentTime = videoElement.currentTime;
   const wasPaused = videoElement.paused;
+  let shouldResumePlayback = !wasPaused;
   const startTime = Number.isFinite(startAtSeconds) && startAtSeconds >= 0
     ? startAtSeconds
     : 0;
@@ -212,6 +212,7 @@ export function createVideoAudioCapture(videoElement, {
           : Promise.resolve();
         await Promise.all([contextReady, playbackReady]);
       } catch (error) {
+        if (videoElement.paused) shouldResumePlayback = false;
         if (recorder.state !== "inactive") recorder.stop();
         await stopped;
         const detail = error instanceof Error ? error.message : String(error);
@@ -227,6 +228,7 @@ export function createVideoAudioCapture(videoElement, {
           segmentNumber
         );
       } catch (error) {
+        if (videoElement.paused) shouldResumePlayback = false;
         videoElement.pause();
         if (recorder.state !== "inactive") recorder.stop();
         await stopped;
@@ -257,13 +259,15 @@ export function createVideoAudioCapture(videoElement, {
       if (disposed) return;
       disposed = true;
       videoElement.pause();
-      try {
-        videoElement.currentTime = originalCurrentTime;
-      } catch (error) {
-        console.warn("영상 재생 위치 복원 실패:", error);
+      if (restorePosition) {
+        try {
+          videoElement.currentTime = originalCurrentTime;
+        } catch (error) {
+          console.warn("영상 재생 위치 복원 실패:", error);
+        }
       }
       audioGraph.cleanup();
-      if (!wasPaused) {
+      if (shouldResumePlayback && !videoElement.ended) {
         try {
           await videoElement.play();
         } catch (error) {
@@ -418,7 +422,7 @@ function getResponseText(payload) {
     .trim();
 }
 
-async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, onProgress, onLanguageDetected, onUsage) {
+async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, targetLanguageCode, onProgress, onLanguageDetected, onUsage) {
   if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
     throw new Error("Gemini 인라인 전송은 오디오 10MB 이하만 지원합니다. 더 짧은 오디오 구간으로 나눠 다시 시도해 주세요.");
   }
@@ -429,10 +433,17 @@ async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, on
   if (requestedLanguageCode !== "auto" && !requestedLanguage) {
     throw new Error("원본 언어를 다시 선택해 주세요.");
   }
+  const targetLanguage = targetLanguageCode ? getLanguageByCode(targetLanguageCode) : null;
+  if (targetLanguageCode && !targetLanguage) {
+    throw new Error("변환 언어를 다시 선택해 주세요.");
+  }
 
   const languageInstruction = requestedLanguage
     ? `Transcribe the speech in ${requestedLanguage.name}. Use languageCode "${requestedLanguage.code}".`
     : "Detect the primary spoken language and use its supported ISO language code in languageCode.";
+  const subtitleInstruction = targetLanguage
+    ? `Create subtitles in ${targetLanguage.name}. Translate the dialogue into this language; if the speech is already in this language, transcribe it directly. Do not summarize.`
+    : "Transcribe the speech verbatim in its original language. Do not translate or summarize.";
   onProgress("Gemini가 음성을 인식하고 원본 언어를 확인하는 중...", null);
 
   let payload;
@@ -444,7 +455,7 @@ async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, on
           {
             text: [
               languageInstruction,
-              "Transcribe the speech verbatim in its original language. Do not translate or summarize.",
+              subtitleInstruction,
               "Return a JSON object with exactly two string properties: languageCode and srtText.",
               "srtText must be valid SRT with sequential cue numbers and HH:MM:SS,mmm timestamps."
             ].join(" ")
@@ -498,10 +509,11 @@ async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, on
 export async function transcribeAudio(audioBlob, {
   apiKey,
   languageCode,
+  targetLanguageCode,
   onProgress = () => {},
   onLanguageDetected = () => {},
   onUsage = () => {}
 }) {
   if (!apiKey) throw new Error("Gemini API 키를 입력해 주세요.");
-  return transcribeWithGemini(audioBlob, apiKey, languageCode, onProgress, onLanguageDetected, onUsage);
+  return transcribeWithGemini(audioBlob, apiKey, languageCode, targetLanguageCode, onProgress, onLanguageDetected, onUsage);
 }
