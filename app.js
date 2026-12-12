@@ -10,7 +10,7 @@ import {
   FFMPEG_MAX_INPUT_BYTES,
   SUBTITLE_AUDIO_SEGMENT_SECONDS,
   transcribeAudio
-} from "./media-engine.js";
+} from "./media-engine.js?v=20261212-offline-batch";
 
 const videoInput = document.querySelector("#video-input");
 const subtitleInput = document.querySelector("#subtitle-input");
