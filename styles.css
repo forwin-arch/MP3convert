@@ -149,9 +149,14 @@ select:disabled { color: #778398; }
 .conversion-settings > label { display: grid; gap: 6px; color: #98a4b9; font-size: 9px; }
 .conversion-settings select { min-height: 32px; font-size: 9px; }
 .conversion-settings > label:first-child select { max-width: 240px; }
+.subtitle-language-controls { display: grid; flex: 1 1 100%; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 8px; }
+.subtitle-language-controls label { display: grid; min-width: 0; gap: 6px; color: #98a4b9; font-size: 9px; }
+.subtitle-language-controls select { width: 100%; }
+.subtitle-language-controls > span { padding-bottom: 8px; color: #9c8cf1; }
 .subtitle-api-key-row { flex: 1 1 100%; }
 .subtitle-api-key-row label { display: grid; gap: 6px; color: #d7cfff; font-size: 9px; }
 .subtitle-api-key-row input { min-height: 33px; padding: 0 9px; font-size: 10px; }
+.subtitle-api-key-row small { color: #8c98ad; font-size: 8px; line-height: 1.5; }
 .language-detection-status { margin: 0 0 8px; color: #b6a8f4; font-size: 9px; line-height: 1.5; }
 .conversion-note { margin: 0 0 11px; color: #808da2; font-size: 9px; line-height: 1.5; }
 .video-stage { position: relative; display: grid; min-height: 210px; overflow: hidden; place-items: center; border-radius: 9px; background: #0c111c; }
@@ -270,6 +275,8 @@ select:disabled { color: #778398; }
   .status-text { max-width: 220px; }
   .player-actions { flex-wrap: wrap; justify-content: start; }
   .conversion-settings { align-items: start; }
+  .subtitle-language-controls { grid-template-columns: minmax(0, 1fr); }
+  .subtitle-language-controls > span { display: none; }
   .translation-provider-row { align-items: start; flex-direction: column; gap: 5px; }
   .translation-provider-row label { width: 100%; }
   .provider-note { padding-bottom: 0; }
