@@ -1,3 +1,5 @@
+import { extractMp3, transcribeMp3 } from "./media-engine.js";
+
 const videoInput = document.querySelector("#video-input");
 const subtitleInput = document.querySelector("#subtitle-input");
 const videoList = document.querySelector("#video-list");
@@ -14,11 +16,22 @@ const apiKeyInput = document.querySelector("#api-key");
 const translateButton = document.querySelector("#translate-button");
 const translationStatus = document.querySelector("#translation-status");
 const characterCount = document.querySelector("#character-count");
+const transcriptionProvider = document.querySelector("#transcription-provider");
+const transcriptionLanguage = document.querySelector("#transcription-language");
+const subtitleApiKeyInput = document.querySelector("#subtitle-api-key");
+const subtitleApiKeyRow = document.querySelector("#subtitle-api-key-row");
+const conversionNote = document.querySelector("#conversion-note");
+const mp3Download = document.querySelector("#mp3-download");
+const srtDownload = document.querySelector("#srt-download");
+const translationProvider = document.querySelector("#translation-provider");
+const translationProviderNote = document.querySelector("#translation-provider-note");
+const translationApiKeyRow = document.querySelector("#translation-api-key-row");
 
 const videos = [];
 let activeVideoId = null;
 let playerObjectUrl = null;
 let activeTrackUrl = null;
+let conversionInProgress = false;
 
 const systemLanguageTargets = {
   ko: "한국어",
@@ -31,9 +44,32 @@ if (preferredTarget) {
   document.querySelector("#target-language").value = preferredTarget;
 }
 
+const transcriptionLanguageByLocale = {
+  ko: "ko",
+  en: "en",
+  ja: "ja",
+  zh: "zh"
+};
+const preferredTranscriptionLanguage = transcriptionLanguageByLocale[navigator.language.split("-")[0].toLowerCase()];
+if (preferredTranscriptionLanguage) {
+  transcriptionLanguage.value = preferredTranscriptionLanguage;
+}
+
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function createVideoEntry(file) {
+  return {
+    id: crypto.randomUUID(),
+    file,
+    subtitles: [],
+    audioUrl: null,
+    srtUrl: null,
+    processing: false,
+    progressMessage: ""
+  };
 }
 
 function renderVideos() {
@@ -49,10 +85,13 @@ function renderVideos() {
   }
 
   videos.forEach((entry) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `video-item${entry.id === activeVideoId ? " selected" : ""}`;
+    const row = document.createElement("div");
+    row.className = `video-item${entry.id === activeVideoId ? " selected" : ""}`;
 
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "video-select";
+    select.setAttribute("aria-label", `${entry.file.name} 선택`);
     const thumb = document.createElement("span");
     thumb.className = "video-thumb";
     thumb.setAttribute("aria-hidden", "true");
@@ -63,17 +102,59 @@ function renderVideos() {
     const name = document.createElement("strong");
     name.textContent = entry.file.name;
     const size = document.createElement("small");
-    size.textContent = formatBytes(entry.file.size);
+    size.textContent = entry.progressMessage || formatBytes(entry.file.size);
     info.append(name, size);
 
     const badge = document.createElement("span");
     badge.className = `video-badge${entry.subtitles.length ? " has-subtitles" : ""}`;
     badge.textContent = entry.subtitles.length ? "자막 있음" : "자막 없음";
 
-    button.append(thumb, info, badge);
-    button.addEventListener("click", () => selectVideo(entry.id));
-    videoList.append(button);
+    select.append(thumb, info, badge);
+    select.addEventListener("click", () => selectVideo(entry.id));
+
+    const actions = document.createElement("div");
+    actions.className = "video-item-actions";
+    const generate = document.createElement("button");
+    generate.type = "button";
+    generate.className = "video-action";
+    generate.textContent = entry.processing
+      ? "변환 중…"
+      : entry.subtitles.length ? "다시 생성" : "자막 생성";
+    generate.disabled = conversionInProgress;
+    generate.addEventListener("click", () => runSubtitleGeneration(entry.id));
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "video-delete";
+    remove.setAttribute("aria-label", `${entry.file.name} 삭제`);
+    remove.title = "목록에서 삭제";
+    remove.textContent = "×";
+    remove.disabled = entry.processing;
+    remove.addEventListener("click", () => removeVideo(entry.id));
+
+    actions.append(generate, remove);
+    row.append(select, actions);
+    videoList.append(row);
   });
+}
+
+function renderDownloads(entry) {
+  if (entry && entry.audioUrl) {
+    mp3Download.href = entry.audioUrl;
+    mp3Download.download = `${entry.file.name.replace(/\.[^.]+$/, "")}.mp3`;
+    mp3Download.hidden = false;
+  } else {
+    mp3Download.removeAttribute("href");
+    mp3Download.hidden = true;
+  }
+  if (entry && entry.srtUrl) {
+    srtDownload.href = entry.srtUrl;
+    srtDownload.download = `${entry.file.name.replace(/\.[^.]+$/, "")}.srt`;
+    srtDownload.hidden = false;
+  } else {
+    srtDownload.removeAttribute("href");
+    srtDownload.hidden = true;
+  }
 }
 
 function updateSubtitleMenu(entry) {
@@ -95,6 +176,7 @@ function updateSubtitleMenu(entry) {
   subtitleStatus.textContent = entry.subtitles.length
     ? `${entry.subtitles.length}개 자막 · 목록에서 언어를 선택하세요.`
     : "자막 없음 · 자막 파일을 추가하거나 번역 테스트를 해보세요.";
+  renderDownloads(entry);
 }
 
 function selectVideo(id) {
@@ -112,6 +194,36 @@ function selectVideo(id) {
   updateSubtitleMenu(entry);
   renderVideos();
   attachSelectedSubtitle();
+}
+
+function removeVideo(id) {
+  const index = videos.findIndex((entry) => entry.id === id);
+  if (index < 0 || videos[index].processing) return;
+
+  const [entry] = videos.splice(index, 1);
+  if (entry.audioUrl) URL.revokeObjectURL(entry.audioUrl);
+  if (entry.srtUrl) URL.revokeObjectURL(entry.srtUrl);
+
+  if (activeVideoId === id) {
+    if (playerObjectUrl) URL.revokeObjectURL(playerObjectUrl);
+    if (activeTrackUrl) URL.revokeObjectURL(activeTrackUrl);
+    playerObjectUrl = null;
+    activeTrackUrl = null;
+    videoPlayer.pause();
+    videoPlayer.removeAttribute("src");
+    videoPlayer.load();
+    activeVideoId = null;
+    activeVideoName.textContent = "영상 선택 대기 중";
+    playerPlaceholder.classList.remove("hidden");
+    subtitleSelect.replaceChildren(new Option("자막 없음", ""));
+    subtitleSelect.disabled = true;
+    subtitleInput.disabled = true;
+    subtitleStatus.textContent = "자막이 없는 영상은 번역 테스트를 할 수 있어요.";
+    playerMessage.textContent = "";
+    renderDownloads(null);
+    if (videos.length) selectVideo(videos[Math.min(index, videos.length - 1)].id);
+  }
+  renderVideos();
 }
 
 function attachSelectedSubtitle() {
@@ -140,22 +252,107 @@ function attachSelectedSubtitle() {
   videoPlayer.append(track);
 }
 
+function srtToVtt(contents) {
+  const normalized = contents.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  return `WEBVTT\n\n${normalized
+    .replace(/^\s*\d+\s*$/gm, "")
+    .replace(/(\d{2}:\d{2}:\d{2})[,.](\d{3})/g, "$1.$2")
+    .trim()}`;
+}
+
 function parseSubtitle(file, contents) {
   if (file.name.toLowerCase().endsWith(".vtt")) {
     return contents.startsWith("WEBVTT") ? contents : `WEBVTT\n\n${contents}`;
   }
-  const normalized = contents.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  return `WEBVTT\n\n${normalized
-    .replace(/^\s*\d+\s*$/gm, "")
-    .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")
-    .trim()}`;
+  return srtToVtt(contents);
+}
+
+function reportConversionProgress(entry, message) {
+  entry.progressMessage = message;
+  if (entry.id === activeVideoId) {
+    subtitleStatus.textContent = message;
+    playerMessage.textContent = "";
+  }
+  renderVideos();
+}
+
+async function runSubtitleGeneration(id) {
+  const entry = videos.find((video) => video.id === id);
+  if (!entry || conversionInProgress) return;
+  if (entry.id !== activeVideoId) selectVideo(entry.id);
+
+  const provider = transcriptionProvider.value;
+  const apiKey = subtitleApiKeyInput.value.trim();
+  if (provider === "gemini" && !apiKey) {
+    subtitleStatus.textContent = "Gemini API 키를 입력해 주세요.";
+    subtitleApiKeyInput.focus();
+    return;
+  }
+
+  conversionInProgress = true;
+  entry.processing = true;
+  entry.progressMessage = "작업 준비 중...";
+  playerMessage.textContent = "";
+  renderVideos();
+
+  try {
+    const audioBlob = await extractMp3(entry.file, (message) => reportConversionProgress(entry, message));
+    if (entry.audioUrl) URL.revokeObjectURL(entry.audioUrl);
+    entry.audioUrl = URL.createObjectURL(audioBlob);
+    if (entry.id === activeVideoId) renderDownloads(entry);
+
+    const languageLabels = {
+      ko: "Korean",
+      en: "English",
+      ja: "Japanese",
+      zh: "Chinese"
+    };
+    const language = languageLabels[transcriptionLanguage.value];
+    const srtText = await transcribeMp3(audioBlob, {
+      provider,
+      apiKey,
+      language,
+      onProgress: (message) => reportConversionProgress(entry, message)
+    });
+
+    const baseName = entry.file.name.replace(/\.[^.]+$/, "");
+    const subtitleName = `${baseName}.${transcriptionLanguage.value}.srt`;
+    const vttBlob = new Blob([srtToVtt(srtText)], { type: "text/vtt;charset=utf-8" });
+    const srtBlob = new Blob([srtText], { type: "application/x-subrip;charset=utf-8" });
+    entry.subtitles.push({
+      blob: vttBlob,
+      language: transcriptionLanguage.value,
+      name: subtitleName
+    });
+    if (entry.srtUrl) URL.revokeObjectURL(entry.srtUrl);
+    entry.srtUrl = URL.createObjectURL(srtBlob);
+    entry.progressMessage = "MP3 추출 및 자막 생성 완료";
+
+    if (entry.id === activeVideoId) {
+      updateSubtitleMenu(entry);
+      subtitleSelect.value = String(entry.subtitles.length - 1);
+      attachSelectedSubtitle();
+      subtitleStatus.textContent = "MP3 추출 및 자막 생성이 완료됐어요.";
+      playerMessage.textContent = "생성된 자막을 영상에 적용했습니다. MP3/SRT를 내려받을 수 있어요.";
+    }
+  } catch (error) {
+    entry.progressMessage = `실패: ${error.message}`;
+    if (entry.id === activeVideoId) {
+      subtitleStatus.textContent = "자막 생성에 실패했습니다.";
+      playerMessage.textContent = error.message;
+    }
+  } finally {
+    entry.processing = false;
+    conversionInProgress = false;
+    renderVideos();
+  }
 }
 
 videoInput.addEventListener("change", (event) => {
   const files = Array.from(event.target.files || []);
   files.forEach((file) => {
     if (!file.type.startsWith("video/") && !/\.(avi|mkv)$/i.test(file.name)) return;
-    const entry = { id: crypto.randomUUID(), file, subtitles: [] };
+    const entry = createVideoEntry(file);
     videos.push(entry);
     if (!activeVideoId) selectVideo(entry.id);
   });
@@ -214,9 +411,30 @@ const uploadZone = document.querySelector(".upload-zone");
 uploadZone.addEventListener("drop", (event) => {
   const files = Array.from(event.dataTransfer.files || []);
   files.filter((file) => file.type.startsWith("video/") || /\.(avi|mkv)$/i.test(file.name))
-    .forEach((file) => videos.push({ id: crypto.randomUUID(), file, subtitles: [] }));
+    .forEach((file) => videos.push(createVideoEntry(file)));
   if (!activeVideoId && videos.length) selectVideo(videos[0].id);
   renderVideos();
+});
+
+transcriptionProvider.addEventListener("change", () => {
+  const useGemini = transcriptionProvider.value === "gemini";
+  subtitleApiKeyRow.hidden = !useGemini;
+  if (!useGemini) subtitleApiKeyInput.value = "";
+  conversionNote.textContent = useGemini
+    ? "추출한 MP3 음성이 Google Gemini로 전송되며 API 사용료가 발생할 수 있습니다. MP3 10MB 이하의 비민감한 테스트 영상만 사용하세요."
+    : "첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. 영상과 음성은 서버로 전송하지 않습니다.";
+});
+
+translationProvider.addEventListener("change", () => {
+  const isGemini = translationProvider.value === "gemini";
+  translationApiKeyRow.hidden = !isGemini;
+  translateButton.disabled = !isGemini;
+  if (!isGemini) apiKeyInput.value = "";
+  translationProviderNote.textContent = isGemini
+    ? "테스트 키는 저장되지 않고 Google에 직접 전송됩니다."
+    : translationProvider.value
+      ? "이 데모에서 실제 연결된 텍스트 번역기는 Gemini뿐입니다."
+      : "AI를 선택하면 필요한 설정이 표시됩니다.";
 });
 
 sourceText.addEventListener("input", () => {
@@ -230,6 +448,10 @@ document.querySelector("#clear-key").addEventListener("click", () => {
 });
 
 translateButton.addEventListener("click", async () => {
+  if (translationProvider.value !== "gemini") {
+    translationStatus.textContent = "먼저 Gemini Flash-Lite를 선택해 주세요.";
+    return;
+  }
   const apiKey = apiKeyInput.value.trim();
   const text = sourceText.value.trim();
   if (!apiKey) {

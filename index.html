@@ -7,7 +7,7 @@
   <meta name="description" content="영상 재생과 자막 번역을 한 곳에서 테스트하는 모바일 우선 자막 작업실">
   <title>Subly — 영상 자막 작업실</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
+  <script type="module" src="app.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -44,7 +44,7 @@
         <div class="hero-copy">
           <p class="eyebrow">VIDEO · SUBTITLE · TRANSLATE</p>
           <h1>영상의 언어 장벽을<br><span>가볍게 넘어요.</span></h1>
-          <p class="hero-description">영상 파일을 열고, 자막을 불러오고, 번역 품질을 직접 테스트해 보세요.</p>
+          <p class="hero-description">영상에서 MP3를 추출하고 Whisper로 자막을 만든 뒤, 번역을 테스트해 보세요.</p>
           <a class="button button-primary" href="#library">영상 열기 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -110,6 +110,28 @@
                 </select>
               </label>
             </div>
+            <div class="conversion-settings">
+              <label>자막 생성 AI
+                <select id="transcription-provider">
+                  <option value="whisper">Whisper 로컬 실행 · API 키 불필요</option>
+                  <option value="gemini">Gemini API</option>
+                </select>
+              </label>
+              <label>영상 음성 언어
+                <select id="transcription-language">
+                  <option value="ko">한국어</option>
+                  <option value="en">English</option>
+                  <option value="ja">日本語</option>
+                  <option value="zh">中文</option>
+                </select>
+              </label>
+              <div id="subtitle-api-key-row" class="subtitle-api-key-row" hidden>
+                <label for="subtitle-api-key">Gemini API 키
+                  <input id="subtitle-api-key" type="password" autocomplete="off" placeholder="키는 이 브라우저에서만 사용됩니다">
+                </label>
+              </div>
+            </div>
+            <p id="conversion-note" class="conversion-note">첫 사용 시 FFmpeg WASM과 Whisper 모델(약 75MB)을 내려받습니다. 영상과 음성은 서버로 전송하지 않습니다.</p>
             <div class="video-stage">
               <video id="video-player" controls playsinline preload="metadata">
                 브라우저가 HTML 영상 재생을 지원하지 않습니다.
@@ -121,9 +143,13 @@
             </div>
             <div class="player-footer">
               <span id="subtitle-status" class="status-text">자막이 없는 영상은 번역 테스트를 할 수 있어요.</span>
-              <label class="button button-secondary file-button" for="subtitle-input">자막 추가
+              <div class="player-actions">
+                <a id="mp3-download" class="download-link" hidden>MP3 저장</a>
+                <a id="srt-download" class="download-link" hidden>SRT 저장</a>
+              <label class="button button-secondary file-button" for="subtitle-input">자막 파일 불러오기
                 <input id="subtitle-input" type="file" accept=".srt,.vtt,text/vtt" disabled>
               </label>
+              </div>
             </div>
             <p id="player-message" class="inline-message" role="status"></p>
           </div>
@@ -140,6 +166,17 @@
         </div>
         <div class="translator-layout">
           <div class="translator-panel panel">
+            <div class="translation-provider-row">
+              <label for="translation-provider">번역 AI
+                <select id="translation-provider">
+                  <option value="">AI 선택</option>
+                  <option value="gemini">Gemini Flash-Lite</option>
+                  <option value="deepl">DeepL API · 연결 예정</option>
+                  <option value="openai">OpenAI · 연결 예정</option>
+                </select>
+              </label>
+              <span id="translation-provider-note" class="provider-note">AI를 선택하면 필요한 설정이 표시됩니다.</span>
+            </div>
             <div class="translator-controls">
               <label>원본 언어
                 <select id="source-language">
@@ -169,10 +206,10 @@ Please take your seats.</textarea>
               </label>
               <label class="text-field">번역 결과
                 <textarea id="translated-text" rows="8" readonly placeholder="번역 결과가 여기에 표시됩니다."></textarea>
-                <span id="translation-status" class="field-hint" role="status">테스트 번역은 Google Gemini API로 직접 요청합니다.</span>
+                <span id="translation-status" class="field-hint" role="status">번역 AI를 선택해 주세요.</span>
               </label>
             </div>
-            <div class="api-key-row">
+            <div id="translation-api-key-row" class="api-key-row" hidden>
               <label for="api-key">Gemini API 키 <span>키는 저장하지 않고 Google에 직접 전송합니다.</span></label>
               <div class="api-key-input">
                 <input id="api-key" type="password" autocomplete="off" placeholder="테스트용 API 키 입력">
@@ -181,7 +218,7 @@ Please take your seats.</textarea>
             </div>
             <div class="translate-actions">
               <p>API 키가 없다면 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>에서 발급할 수 있어요.</p>
-              <button id="translate-button" class="button button-primary" type="button">번역 테스트 <span aria-hidden="true">↗</span></button>
+              <button id="translate-button" class="button button-primary" type="button" disabled>번역 테스트 <span aria-hidden="true">↗</span></button>
             </div>
             <p class="security-note">주의: 이 데모는 서버를 거치지 않습니다. 입력한 자막과 키는 브라우저에서 Google Gemini API로 직접 전송되며, 페이지를 닫으면 저장되지 않습니다. 민감한 내용이나 운영용 키는 입력하지 마세요.</p>
           </div>
