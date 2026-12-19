@@ -10,7 +10,8 @@ import {
   FFMPEG_MAX_INPUT_BYTES,
   SUBTITLE_AUDIO_SEGMENT_SECONDS,
   transcribeAudio
-} from "./media-engine.js?v=20261212-offline-batch";
+} from "./media-engine.js?v=20261219-full-plan";
+import { initializeFirebaseClient } from "./firebase-client.js";
 
 const videoInput = document.querySelector("#video-input");
 const subtitleInput = document.querySelector("#subtitle-input");
@@ -36,19 +37,37 @@ const detectedLanguageStatus = document.querySelector("#detected-language-status
 const subtitleTranslationNote = document.querySelector("#subtitle-translation-note");
 const detectedSourceLanguageNote = document.querySelector("#detected-source-language-note");
 const useDetectedSourceLanguageButton = document.querySelector("#use-detected-source-language");
-const geminiApiKeyInput = document.querySelector("#gemini-api-key");
+const providerSelect = document.querySelector("#provider-key-provider");
+const providerLabelInput = document.querySelector("#provider-key-label");
+const providerApiKeyInput = document.querySelector("#provider-api-key");
+const speechProviderSelect = document.querySelector("#speech-provider-select");
+const translationProviderSelect = document.querySelector("#translation-provider-select");
+const providerRoutingStatus = document.querySelector("#provider-routing-status");
+const providerUsageStatus = document.querySelector("#provider-usage-status");
+const translationLabProviderLabel = document.querySelector("#translation-lab-provider-label");
+const providerStatusLabel = document.querySelector(".provider-status");
 const saveAiSettingsButton = document.querySelector("#save-ai-settings");
 const removeAiSettingsButton = document.querySelector("#remove-ai-settings");
+const migrateLegacyKeyButton = document.querySelector("#migrate-legacy-key");
+const legacyKeyStatus = document.querySelector("#legacy-key-status");
 const aiSettingsStatus = document.querySelector("#ai-settings-status");
-const geminiRequestCount = document.querySelector("#gemini-request-count");
-const geminiInputTokens = document.querySelector("#gemini-input-tokens");
-const geminiOutputTokens = document.querySelector("#gemini-output-tokens");
-const geminiTotalTokens = document.querySelector("#gemini-total-tokens");
-const geminiUsageStatus = document.querySelector("#gemini-usage-status");
+const providerCredentialList = document.querySelector("#provider-credentials");
+const accountStatus = document.querySelector("#account-status");
+const accountAuthButton = document.querySelector("#account-auth-button");
+const accountLogoutButton = document.querySelector("#account-logout-button");
+const topbarCreditBalance = document.querySelector("#topbar-credit-balance");
+const sidebarCreditBalance = document.querySelector("#sidebar-credit-balance");
+const coinTopupBalance = document.querySelector("#coin-topup-balance");
+const paypalPaymentStatus = document.querySelector("#paypal-payment-status");
+const coinPackageList = document.querySelector("#coin-package-list");
+const jobChargePanel = document.querySelector("#job-charge-panel");
+const jobChargeDetails = document.querySelector("#job-charge-details");
+const jobChargeStatus = document.querySelector("#job-charge-status");
+const confirmJobChargeButton = document.querySelector("#confirm-job-charge");
 const subtitleAiSettingsHint = document.querySelector("#subtitle-ai-settings-hint");
 
 const AI_SETTINGS_STORAGE_KEY = "subly.ai-settings.v1";
-const GEMINI_USAGE_STORAGE_KEY = "subly.gemini-usage.v1";
+const AI_ROUTING_STORAGE_KEY = "subly.ai-routing.v1";
 const videos = [];
 let activeVideoId = null;
 let playerObjectUrl = null;
@@ -58,14 +77,21 @@ let conversionTimer = null;
 let translationInProgress = false;
 let lastDetectedLanguageCode = null;
 let geminiApiKey = "";
-let geminiUsage = {
-  requestCount: 0,
-  inputTokens: 0,
-  outputTokens: 0,
-  totalTokens: 0
+let firebaseClient = null;
+let currentUser = null;
+let providerCredentials = [];
+let providerRouting = { speech: "gemini", translation: "gemini" };
+let creditBalance = null;
+let paypalConfig = null;
+let paypalSdkPromise = null;
+
+const providerLabels = {
+  gemini: "Google Gemini",
+  openai: "OpenAI",
+  deepl: "DeepL",
+  anthropic: "Anthropic"
 };
-let settingsStorageError = "";
-let usageStorageError = "";
+providerRouting = readStoredProviderRouting();
 
 function readStoredApiKey() {
   try {
@@ -77,77 +103,151 @@ function readStoredApiKey() {
     }
     return settings.geminiApiKey.trim();
   } catch (error) {
-    settingsStorageError = error.message;
     return "";
   }
 }
 
-function isHeaderSafeGeminiApiKey(apiKey) {
+function isSafeApiKey(apiKey) {
   return typeof apiKey === "string" && /^[\x21-\x7E]+$/.test(apiKey);
-}
-
-function readStoredGeminiUsage() {
-  try {
-    const stored = window.localStorage.getItem(GEMINI_USAGE_STORAGE_KEY);
-    if (!stored) return geminiUsage;
-    const usage = JSON.parse(stored);
-    const countOrZero = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
-    return {
-      requestCount: countOrZero(usage.requestCount),
-      inputTokens: countOrZero(usage.inputTokens),
-      outputTokens: countOrZero(usage.outputTokens),
-      totalTokens: countOrZero(usage.totalTokens)
-    };
-  } catch (error) {
-    usageStorageError = error.message;
-    return geminiUsage;
-  }
 }
 
 function formatUsageCount(value) {
   return value.toLocaleString("ko-KR");
 }
 
-function renderGeminiUsage() {
-  geminiRequestCount.textContent = `${formatUsageCount(geminiUsage.requestCount)}회`;
-  geminiInputTokens.textContent = formatUsageCount(geminiUsage.inputTokens);
-  geminiOutputTokens.textContent = formatUsageCount(geminiUsage.outputTokens);
-  geminiTotalTokens.textContent = formatUsageCount(geminiUsage.totalTokens);
-  geminiUsageStatus.textContent = usageStorageError
-    ? `사용량 기록을 저장하지 못했습니다: ${usageStorageError}`
-    : "이 브라우저에서 API 응답으로 확인된 누적치입니다. 계정 전체 사용량이나 잔여 한도는 아닙니다.";
-}
-
 function updateAiSettingsHint() {
   const link = document.createElement("a");
   link.href = "#ai-settings";
-  link.textContent = hasGeminiApiKey() ? "AI 설정 관리" : "AI 설정에서 API 키 등록";
+  link.textContent = currentUser ? "음성/번역 공급자 관리" : "Google 로그인 후 AI 설정";
+  const speechReady = hasSelectedCredential(providerRouting.speech);
+  const translationReady = hasSelectedCredential(providerRouting.translation);
   subtitleAiSettingsHint.replaceChildren(
-    document.createTextNode(hasGeminiApiKey() ? "변환 AI: Gemini · API 키가 설정되어 있습니다. " : "변환 AI: Gemini · "),
+    document.createTextNode(currentUser
+      ? `음성 AI: ${providerLabels[providerRouting.speech]}${speechReady ? " 준비됨" : " 키 필요"} · 번역 AI: ${providerLabels[providerRouting.translation]}${translationReady ? " 준비됨" : " 키 필요"} · `
+      : "AI 키 설정 · "),
     link
   );
-  removeAiSettingsButton.disabled = !hasGeminiApiKey();
-}
-
-function recordGeminiUsage(metadata) {
-  const countOrZero = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
-  geminiUsage = {
-    requestCount: geminiUsage.requestCount + 1,
-    inputTokens: geminiUsage.inputTokens + countOrZero(metadata && metadata.promptTokenCount),
-    outputTokens: geminiUsage.outputTokens + countOrZero(metadata && metadata.candidatesTokenCount),
-    totalTokens: geminiUsage.totalTokens + countOrZero(metadata && metadata.totalTokenCount)
-  };
-  try {
-    window.localStorage.setItem(GEMINI_USAGE_STORAGE_KEY, JSON.stringify(geminiUsage));
-    usageStorageError = "";
-  } catch (error) {
-    usageStorageError = error.message;
-  }
-  renderGeminiUsage();
+  removeAiSettingsButton.hidden = !hasGeminiApiKey();
+  migrateLegacyKeyButton.hidden = !hasGeminiApiKey() || !currentUser;
 }
 
 function hasGeminiApiKey() {
   return Boolean(geminiApiKey);
+}
+
+function readStoredProviderRouting() {
+  try {
+    const stored = window.localStorage.getItem(AI_ROUTING_STORAGE_KEY);
+    if (!stored) return { speech: "gemini", translation: "gemini" };
+    const routing = JSON.parse(stored);
+    return {
+      speech: ["gemini", "openai"].includes(routing.speech) ? routing.speech : "gemini",
+      translation: Object.hasOwn(providerLabels, routing.translation) ? routing.translation : "gemini"
+    };
+  } catch (error) {
+    return { speech: "gemini", translation: "gemini" };
+  }
+}
+
+function hasSelectedCredential(provider) {
+  return providerCredentials.some((credential) => credential.provider === provider && credential.isSelected);
+}
+
+function saveProviderRouting() {
+  try {
+    window.localStorage.setItem(AI_ROUTING_STORAGE_KEY, JSON.stringify(providerRouting));
+  } catch (error) {
+    providerRoutingStatus.textContent = `AI 공급자 선택을 저장하지 못했습니다: ${error.message}`;
+  }
+}
+
+function updateProviderRouting() {
+  const speechOptions = Array.from(speechProviderSelect.options);
+  const translationOptions = Array.from(translationProviderSelect.options);
+  speechOptions.forEach((option) => {
+    option.disabled = !hasSelectedCredential(option.value);
+  });
+  translationOptions.forEach((option) => {
+    option.disabled = !hasSelectedCredential(option.value);
+  });
+  speechProviderSelect.disabled = !currentUser || !speechOptions.some((option) => !option.disabled);
+  translationProviderSelect.disabled = !currentUser || !translationOptions.some((option) => !option.disabled);
+
+  const availableSpeech = speechOptions.filter((option) => !option.disabled).map((option) => option.value);
+  const availableTranslation = translationOptions.filter((option) => !option.disabled).map((option) => option.value);
+  if (availableSpeech.length && !availableSpeech.includes(providerRouting.speech)) {
+    providerRouting.speech = availableSpeech[0];
+  }
+  if (availableTranslation.length && !availableTranslation.includes(providerRouting.translation)) {
+    providerRouting.translation = availableTranslation[0];
+  }
+  speechProviderSelect.value = providerRouting.speech;
+  translationProviderSelect.value = providerRouting.translation;
+  translationLabProviderLabel.textContent = `${providerLabels[providerRouting.translation]} · 계정 키 사용`;
+  if (!currentUser) {
+    providerRoutingStatus.textContent = "Google 로그인 후 공급자를 선택할 수 있습니다.";
+    providerStatusLabel.textContent = "로그인 필요";
+  } else if (!availableSpeech.length || !availableTranslation.length) {
+    providerRoutingStatus.textContent = "선택할 기능에 필요한 공급자 키를 먼저 추가하고 선택하세요.";
+    providerStatusLabel.textContent = "키 필요";
+  } else {
+    providerRoutingStatus.textContent = "선택한 공급자별 API 사용료는 해당 키 소유자의 공급자 계정에 청구됩니다.";
+    providerStatusLabel.textContent = "사용 가능";
+  }
+  updateAiSettingsHint();
+  updateTranscriptionLanguageStatus();
+  updateTranslationSelection();
+}
+
+function recordProviderUsage(usage, stage) {
+  if (!usage) {
+    providerUsageStatus.textContent = `${stage} · 공급자가 사용량 정보를 반환하지 않았습니다. 비용·토큰을 추정하지 않습니다.`;
+    return;
+  }
+  const counts = [];
+  if (usage.input !== null && usage.input !== undefined) counts.push(`입력 ${formatUsageCount(usage.input)}`);
+  if (usage.output !== null && usage.output !== undefined) counts.push(`출력 ${formatUsageCount(usage.output)}`);
+  if (usage.total !== null && usage.total !== undefined) counts.push(`합계 ${formatUsageCount(usage.total)}`);
+  providerUsageStatus.textContent = [
+    `${providerLabels[usage.provider] || usage.provider} · ${stage}`,
+    usage.model,
+    usage.unit,
+    counts.join(" · ")
+  ].filter(Boolean).join(" · ");
+}
+
+function updateCreditBalance(balance) {
+  creditBalance = Number.isSafeInteger(balance) && balance >= 0 ? balance : null;
+  const label = creditBalance === null ? "-- 코인" : `${formatUsageCount(creditBalance)} 코인`;
+  topbarCreditBalance.textContent = label;
+  sidebarCreditBalance.textContent = creditBalance === null ? "로그인 후 확인" : label;
+  coinTopupBalance.textContent = creditBalance === null ? "로그인 후 잔액 확인" : `현재 ${label}`;
+  const entry = videos.find((video) => video.id === activeVideoId);
+  if (entry) updateJobChargePanel(entry);
+}
+
+function updateJobChargePanel(entry) {
+  const quote = entry?.pendingTranscription?.chargeQuote;
+  if (!quote || entry.id !== activeVideoId) {
+    jobChargePanel.hidden = true;
+    confirmJobChargeButton.disabled = true;
+    return;
+  }
+  jobChargePanel.hidden = false;
+  jobChargeDetails.textContent = `${formatDuration(quote.processedAudioSeconds)} 처리 · ${formatUsageCount(quote.coinAmount)} 코인 차감 예정 (분당 ${quote.coinsPerMinute} 코인)`;
+  if (entry.pendingTranscription.chargeStatus === "charged") {
+    jobChargeStatus.textContent = `${formatUsageCount(quote.coinAmount)} 코인 차감이 확정되었습니다. SRT를 다운로드할 수 있습니다.`;
+    confirmJobChargeButton.textContent = "차감 완료";
+    confirmJobChargeButton.disabled = true;
+  } else if (creditBalance !== null && creditBalance < quote.coinAmount) {
+    jobChargeStatus.textContent = `잔액 ${formatUsageCount(creditBalance)} 코인 · ${formatUsageCount(quote.coinAmount - creditBalance)} 코인이 부족합니다. 충전 전까지 SRT 다운로드가 잠깁니다.`;
+    confirmJobChargeButton.textContent = "코인 잔액 부족";
+    confirmJobChargeButton.disabled = true;
+  } else {
+    jobChargeStatus.textContent = "확정 버튼을 누르면 서버 잔액에서 한 번만 차감됩니다. 확정 전에는 SRT를 다운로드할 수 없습니다.";
+    confirmJobChargeButton.textContent = `${formatUsageCount(quote.coinAmount)} 코인 차감 확정`;
+    confirmJobChargeButton.disabled = !currentUser;
+  }
 }
 
 function openAiSettings(message) {
@@ -155,7 +255,7 @@ function openAiSettings(message) {
   window.location.hash = "ai-settings";
   updateMainNavigation();
   document.querySelector("#ai-settings").scrollIntoView({ behavior: "smooth" });
-  geminiApiKeyInput.focus();
+  providerApiKeyInput.focus();
 }
 
 function updateMainNavigation() {
@@ -166,54 +266,352 @@ function updateMainNavigation() {
 }
 
 geminiApiKey = readStoredApiKey();
-geminiUsage = readStoredGeminiUsage();
-aiSettingsStatus.textContent = settingsStorageError
-  ? `AI 설정을 읽지 못했습니다: ${settingsStorageError}`
-  : hasGeminiApiKey()
-    ? "Gemini API 키가 이 브라우저에 저장되어 있습니다. 보안을 위해 입력창에는 표시하지 않습니다."
-    : "Gemini API 키가 설정되지 않았습니다. 키를 등록한 뒤 변환을 시작하세요.";
+aiSettingsStatus.textContent = "계정에 공급자 키를 저장하려면 Google 로그인 후 등록하세요.";
+legacyKeyStatus.textContent = hasGeminiApiKey()
+  ? "이전 버전의 Gemini 키가 브라우저에 남아 있습니다. 계정 이전이 성공하기 전에는 삭제되지 않습니다."
+  : "이전 브라우저에 저장된 Gemini 키가 없습니다.";
 updateAiSettingsHint();
-renderGeminiUsage();
+updateProviderRouting();
 window.addEventListener("hashchange", updateMainNavigation);
 updateMainNavigation();
 
-saveAiSettingsButton.addEventListener("click", () => {
-  const apiKey = geminiApiKeyInput.value.trim();
-  if (!apiKey) {
-    aiSettingsStatus.textContent = "저장할 Gemini API 키를 입력해 주세요.";
-    geminiApiKeyInput.focus();
-    return;
-  }
-  if (!isHeaderSafeGeminiApiKey(apiKey)) {
-    aiSettingsStatus.textContent = "Gemini API 키에는 ASCII 문자만 포함될 수 있습니다. Google AI Studio에서 키를 다시 복사해 주세요.";
-    geminiApiKeyInput.focus();
-    return;
-  }
-  try {
-    window.localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify({
-      provider: "gemini",
-      geminiApiKey: apiKey
+function renderProviderCredentials() {
+  if (!currentUser) {
+    providerCredentialList.replaceChildren(Object.assign(document.createElement("p"), {
+      className: "empty-state",
+      textContent: "Google 로그인 후 등록된 키를 확인할 수 있습니다."
     }));
-    geminiApiKey = apiKey;
-    geminiApiKeyInput.value = "";
-    settingsStorageError = "";
-    aiSettingsStatus.textContent = "Gemini API 키를 이 브라우저에 저장했습니다.";
-    updateAiSettingsHint();
-    updateTranslationSelection();
-    renderVideos();
+    return;
+  }
+  if (!providerCredentials.length) {
+    providerCredentialList.replaceChildren(Object.assign(document.createElement("p"), {
+      className: "empty-state",
+      textContent: "아직 등록된 키가 없습니다. 공급자에서 발급한 키를 추가하세요."
+    }));
+    return;
+  }
+
+  const rows = providerCredentials.map((credential) => {
+    const row = document.createElement("article");
+    row.className = "provider-credential-row";
+    const description = document.createElement("div");
+    description.className = "provider-credential-description";
+    const title = document.createElement("strong");
+    title.textContent = `${providerLabels[credential.provider] || credential.provider} · ${credential.label}`;
+    const masked = document.createElement("span");
+    masked.textContent = credential.maskedKey;
+    description.append(title, masked);
+
+    const actions = document.createElement("div");
+    actions.className = "provider-credential-actions";
+    if (credential.isSelected) {
+      const active = document.createElement("span");
+      active.className = "credential-active-label";
+      active.textContent = "선택됨";
+      actions.append(active);
+    } else {
+      const select = document.createElement("button");
+      select.className = "text-button";
+      select.type = "button";
+      select.dataset.action = "select";
+      select.dataset.credentialId = credential.credentialId;
+      select.textContent = "선택";
+      actions.append(select);
+    }
+    const remove = document.createElement("button");
+    remove.className = "text-button credential-remove";
+    remove.type = "button";
+    remove.dataset.action = "delete";
+    remove.dataset.credentialId = credential.credentialId;
+    remove.textContent = "삭제";
+    actions.append(remove);
+    row.append(description, actions);
+    return row;
+  });
+  providerCredentialList.replaceChildren(...rows);
+}
+
+async function refreshProviderCredentials() {
+  if (!firebaseClient || !currentUser) {
+    providerCredentials = [];
+    updateProviderRouting();
+    renderProviderCredentials();
+    return;
+  }
+  const result = await firebaseClient.call("listProviderCredentials", {});
+  providerCredentials = Array.isArray(result.credentials) ? result.credentials : [];
+  updateProviderRouting();
+  renderProviderCredentials();
+}
+
+function updateAccountUi(user) {
+  if (currentUser && currentUser.uid !== user?.uid) {
+    providerCredentials = [];
+    updateCreditBalance(null);
+  }
+  currentUser = user;
+  accountAuthButton.hidden = Boolean(user);
+  accountLogoutButton.hidden = !user;
+  accountStatus.textContent = user
+    ? `${user.displayName || user.email || "Google 계정"} · UID ${user.uid}`
+    : "로그인되지 않음";
+  if (!user) {
+    updateCreditBalance(null);
+    jobChargePanel.hidden = true;
+    paypalConfig = null;
+    paypalPaymentStatus.textContent = "Google 로그인 후 PayPal 충전 상태를 확인할 수 있습니다.";
+    renderPayPalPackages();
+  }
+  updateProviderRouting();
+  renderProviderCredentials();
+}
+
+function formatPayPalPackageAmount(amountMinor) {
+  if (!paypalConfig) return "";
+  const amount = amountMinor / (10 ** paypalConfig.currencyExponent);
+  return new Intl.NumberFormat("ko-KR", {
+    style: "currency",
+    currency: paypalConfig.currency
+  }).format(amount);
+}
+
+function renderPayPalPackages() {
+  if (!paypalConfig?.enabled) {
+    coinPackageList.replaceChildren(Object.assign(document.createElement("p"), {
+      className: "empty-state",
+      textContent: "PayPal 가맹점 설정이 아직 완료되지 않았습니다."
+    }));
+    return;
+  }
+
+  const cards = paypalConfig.packages.map((product) => {
+    const card = document.createElement("article");
+    card.className = "coin-package-card";
+    const name = document.createElement("strong");
+    name.textContent = product.label;
+    const amount = document.createElement("span");
+    amount.textContent = `${product.coins} 코인 · ${formatPayPalPackageAmount(product.amountMinor)}`;
+    const button = document.createElement("div");
+    button.className = "paypal-button-container";
+    button.id = `paypal-button-${product.id}`;
+    card.append(name, amount, button);
+    return card;
+  });
+  coinPackageList.replaceChildren(...cards);
+}
+
+function loadPayPalSdk() {
+  if (window.paypal?.Buttons) return Promise.resolve(window.paypal);
+  if (paypalSdkPromise) return paypalSdkPromise;
+  paypalSdkPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(paypalConfig.clientId)}&currency=${encodeURIComponent(paypalConfig.currency)}&intent=capture&components=buttons`;
+    script.async = true;
+    script.onload = () => window.paypal?.Buttons
+      ? resolve(window.paypal)
+      : reject(new Error("PayPal checkout buttons did not initialize."));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("PayPal checkout SDK could not be loaded."));
+    };
+    document.head.append(script);
+  }).catch((error) => {
+    paypalSdkPromise = null;
+    throw error;
+  });
+  return paypalSdkPromise;
+}
+
+async function renderPayPalButtons() {
+  const paypal = await loadPayPalSdk();
+  for (const product of paypalConfig.packages) {
+    const container = document.getElementById(`paypal-button-${product.id}`);
+    if (!container) continue;
+    const button = paypal.Buttons({
+      style: { layout: "vertical", shape: "rect", label: "paypal", height: 36 },
+      createOrder: async () => {
+        if (!currentUser || !firebaseClient) throw new Error("Google login is required.");
+        const order = await firebaseClient.call("createPayPalOrder", {
+          requestId: crypto.randomUUID(),
+          packageId: product.id
+        });
+        return order.orderId;
+      },
+      onApprove: async (data) => {
+        paypalPaymentStatus.textContent = "PayPal 결제를 서버에서 확인하고 있습니다.";
+        try {
+          const result = await firebaseClient.call("capturePayPalOrder", { orderId: data.orderID });
+          updateCreditBalance(result.balance);
+          paypalPaymentStatus.textContent = `${result.coins} 코인 충전이 확인되었습니다. PayPal 거래는 서버에서 검증됐습니다.`;
+        } catch (error) {
+          paypalPaymentStatus.textContent = `결제 완료 여부를 서버에서 확인하지 못했습니다. 다시 상태를 확인해 주세요: ${error.message}`;
+        }
+      },
+      onCancel: () => {
+        paypalPaymentStatus.textContent = "PayPal 결제가 취소되었습니다. 코인은 지급되지 않았습니다.";
+      },
+      onError: () => {
+        paypalPaymentStatus.textContent = "PayPal 결제를 시작하지 못했습니다. 결제 설정과 네트워크를 확인해 주세요.";
+      }
+    });
+    if (button.isEligible()) await button.render(container);
+  }
+}
+
+async function loadPayPalConfiguration() {
+  if (!currentUser || !firebaseClient) return;
+  paypalPaymentStatus.textContent = "PayPal 충전 설정을 확인하고 있습니다.";
+  try {
+    paypalConfig = await firebaseClient.call("getPayPalConfig", {});
+    if (!paypalConfig.enabled) {
+      paypalPaymentStatus.textContent = "PayPal 단건 충전 설정이 완료되지 않았습니다. 가맹점 설정 후 사용할 수 있습니다.";
+      renderPayPalPackages();
+      return;
+    }
+    renderPayPalPackages();
+    await renderPayPalButtons();
+    paypalPaymentStatus.textContent = "직접 승인한 PayPal 결제를 서버가 확인한 뒤 코인을 자동 지급합니다.";
   } catch (error) {
-    aiSettingsStatus.textContent = `API 키를 저장하지 못했습니다: ${error.message}`;
+    paypalPaymentStatus.textContent = `PayPal 결제를 초기화하지 못했습니다: ${error.message}`;
+    renderPayPalPackages();
+  }
+}
+
+async function connectFirebaseAccount() {
+  try {
+    firebaseClient = await initializeFirebaseClient();
+    if (!firebaseClient.configured) {
+      accountStatus.textContent = "Firebase 설정 필요";
+      aiSettingsStatus.textContent = firebaseClient.message;
+      accountAuthButton.title = firebaseClient.message;
+      return;
+    }
+    accountStatus.textContent = "Google 로그인 확인 중…";
+    firebaseClient.onAuthStateChanged(async (user) => {
+      updateAccountUi(user);
+      if (!user) {
+        providerCredentials = [];
+        updateCreditBalance(null);
+        jobChargePanel.hidden = true;
+        updateProviderRouting();
+        renderProviderCredentials();
+        aiSettingsStatus.textContent = "계정에 공급자 키를 저장하려면 Google 로그인 후 등록하세요.";
+        return;
+      }
+      try {
+        await refreshProviderCredentials();
+        aiSettingsStatus.textContent = "인증된 계정 키 목록을 불러왔습니다. 키 원문은 서버에서 반환하지 않습니다.";
+      } catch (error) {
+        aiSettingsStatus.textContent = `키 목록을 불러오지 못했습니다: ${error.message}`;
+      }
+      try {
+        const account = await firebaseClient.call("getCreditBalance", {});
+        updateCreditBalance(account.balance);
+      } catch (error) {
+        accountStatus.textContent = `${user.displayName || user.email || "Google 계정"} · 잔액 조회 실패`;
+        aiSettingsStatus.textContent = `계정 코인 잔액을 불러오지 못했습니다: ${error.message}`;
+      }
+      await loadPayPalConfiguration();
+    });
+  } catch (error) {
+    accountStatus.textContent = "Firebase 연결 실패";
+    aiSettingsStatus.textContent = `Firebase 초기화에 실패했습니다: ${error.message}`;
+  }
+}
+
+accountAuthButton.addEventListener("click", async () => {
+  if (!firebaseClient || !firebaseClient.configured) {
+    aiSettingsStatus.textContent = firebaseClient?.message || "firebase-config.js에 Firebase 웹 설정을 입력한 뒤 다시 시도하세요.";
+    return;
+  }
+  accountAuthButton.disabled = true;
+  try {
+    await firebaseClient.signInWithGoogle();
+  } catch (error) {
+    aiSettingsStatus.textContent = `Google 로그인에 실패했습니다: ${error.message}`;
+  } finally {
+    accountAuthButton.disabled = false;
+  }
+});
+
+accountLogoutButton.addEventListener("click", async () => {
+  try {
+    await firebaseClient.signOut();
+  } catch (error) {
+    aiSettingsStatus.textContent = `로그아웃에 실패했습니다: ${error.message}`;
+  }
+});
+
+speechProviderSelect.addEventListener("change", () => {
+  providerRouting.speech = speechProviderSelect.value;
+  saveProviderRouting();
+  updateProviderRouting();
+});
+
+translationProviderSelect.addEventListener("change", () => {
+  providerRouting.translation = translationProviderSelect.value;
+  saveProviderRouting();
+  updateProviderRouting();
+});
+
+saveAiSettingsButton.addEventListener("click", async () => {
+  const apiKey = providerApiKeyInput.value.trim();
+  if (!apiKey) {
+    aiSettingsStatus.textContent = "저장할 공급자 API 키를 입력해 주세요.";
+    providerApiKeyInput.focus();
+    return;
+  }
+  if (!isSafeApiKey(apiKey)) {
+    aiSettingsStatus.textContent = "API 키에 사용할 수 없는 문자가 있습니다. 공급자 콘솔에서 키를 다시 복사해 주세요.";
+    providerApiKeyInput.focus();
+    return;
+  }
+  if (!currentUser || !firebaseClient) {
+    aiSettingsStatus.textContent = "먼저 Google 계정으로 로그인해 주세요.";
+    accountAuthButton.focus();
+    return;
+  }
+  const provider = providerSelect.value;
+  const label = providerLabelInput.value.trim() || `${providerLabels[provider]} 키`;
+  saveAiSettingsButton.disabled = true;
+  try {
+    await firebaseClient.call("saveProviderCredential", { provider, label, apiKey });
+    providerApiKeyInput.value = "";
+    providerLabelInput.value = "";
+    aiSettingsStatus.textContent = `${providerLabels[provider]} 키를 계정에 저장했습니다. 키 원문은 브라우저로 다시 전달되지 않습니다.`;
+    await refreshProviderCredentials();
+  } catch (error) {
+    aiSettingsStatus.textContent = `공급자 키를 저장하지 못했습니다: ${error.message}`;
+  } finally {
+    saveAiSettingsButton.disabled = false;
+  }
+});
+
+providerCredentialList.addEventListener("click", async (event) => {
+  const actionButton = event.target.closest("button[data-action]");
+  if (!actionButton || !firebaseClient) return;
+  const credentialId = actionButton.dataset.credentialId;
+  const action = actionButton.dataset.action;
+  if (action === "delete" && !window.confirm("이 계정의 공급자 키를 삭제할까요?")) return;
+  actionButton.disabled = true;
+  try {
+    const functionName = action === "select" ? "selectProviderCredential" : "deleteProviderCredential";
+    await firebaseClient.call(functionName, { credentialId });
+    await refreshProviderCredentials();
+    aiSettingsStatus.textContent = action === "select" ? "공급자 키를 선택했습니다." : "공급자 키를 삭제했습니다.";
+  } catch (error) {
+    aiSettingsStatus.textContent = `공급자 키를 ${action === "select" ? "선택" : "삭제"}하지 못했습니다: ${error.message}`;
   }
 });
 
 removeAiSettingsButton.addEventListener("click", () => {
   if (!hasGeminiApiKey()) return;
-  if (!window.confirm("이 브라우저에 저장된 Gemini API 키를 삭제할까요?")) return;
+  if (!window.confirm("기존 버전에서 이 브라우저에 저장된 Gemini API 키를 삭제할까요?")) return;
   try {
     window.localStorage.removeItem(AI_SETTINGS_STORAGE_KEY);
     geminiApiKey = "";
-    settingsStorageError = "";
-    aiSettingsStatus.textContent = "저장된 Gemini API 키를 삭제했습니다.";
+    legacyKeyStatus.textContent = "기존 브라우저 Gemini 키를 삭제했습니다.";
+    aiSettingsStatus.textContent = "기존 브라우저 Gemini 키를 삭제했습니다.";
     updateAiSettingsHint();
     updateTranslationSelection();
     renderVideos();
@@ -222,12 +620,43 @@ removeAiSettingsButton.addEventListener("click", () => {
   }
 });
 
+migrateLegacyKeyButton.addEventListener("click", async () => {
+  if (!currentUser || !firebaseClient || !hasGeminiApiKey()) return;
+  if (!window.confirm("기존 Gemini 키를 현재 계정에 저장한 뒤 이 브라우저의 로컬 사본을 삭제할까요?")) return;
+  migrateLegacyKeyButton.disabled = true;
+  let migrationCompleted = false;
+  try {
+    await firebaseClient.call("saveProviderCredential", {
+      provider: "gemini",
+      label: "이전 Gemini 키",
+      apiKey: geminiApiKey
+    });
+    window.localStorage.removeItem(AI_SETTINGS_STORAGE_KEY);
+    geminiApiKey = "";
+    migrationCompleted = true;
+    legacyKeyStatus.textContent = "Gemini 키를 계정에 저장했고 브라우저 로컬 사본을 삭제했습니다.";
+    aiSettingsStatus.textContent = "기존 Gemini 키 이전을 완료했습니다.";
+    updateAiSettingsHint();
+    updateTranslationSelection();
+    renderVideos();
+    await refreshProviderCredentials();
+  } catch (error) {
+    aiSettingsStatus.textContent = migrationCompleted
+      ? `키 이전과 로컬 사본 삭제는 완료했지만 키 목록을 새로고침하지 못했습니다: ${error.message}`
+      : `키 이전에 실패했습니다. 로컬 키는 그대로 유지됩니다: ${error.message}`;
+  } finally {
+    migrateLegacyKeyButton.disabled = false;
+  }
+});
+
+connectFirebaseAccount();
+
 function populateLanguageOptions(select, { placeholder, autoDetect = false } = {}) {
   select.replaceChildren();
   if (autoDetect) {
     const option = document.createElement("option");
     option.value = "auto";
-    option.textContent = "자동 감지 · Gemini";
+    option.textContent = "자동 감지 · 선택한 음성 AI";
     option.selected = true;
     select.append(option);
   } else {
@@ -282,7 +711,7 @@ subtitleTargetLanguage.value = getSystemLanguageCode();
 
 function updateTranscriptionLanguageStatus() {
   if (transcriptionLanguage.value === "auto") {
-    detectedLanguageStatus.textContent = "Gemini가 원본 음성 언어를 자동 감지합니다.";
+    detectedLanguageStatus.textContent = `${providerLabels[providerRouting.speech]}가 원본 음성 언어를 자동 감지합니다.`;
   } else {
     detectedLanguageStatus.textContent = `수동 선택: ${getLanguageLabel(transcriptionLanguage.value)}.`;
   }
@@ -294,24 +723,30 @@ function updateSubtitleTranslationSettings() {
   const targetCode = subtitleTargetLanguage.value;
 
   if (sourceCode === "auto") {
-    subtitleTranslationNote.textContent = "Gemini가 원본 언어를 감지하고 선택한 변환 언어로 자막을 생성합니다.";
+    subtitleTranslationNote.textContent = `${providerLabels[providerRouting.speech]}가 원본 언어를 감지하고 ${providerLabels[providerRouting.translation]}가 SRT 대사를 번역합니다.`;
   } else if (sourceCode === targetCode) {
-    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성에서 같은 언어의 자막을 생성합니다.`;
+    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성 자막을 생성하고 언어가 같아 번역 API 호출은 생략합니다.`;
   } else {
-    subtitleTranslationNote.textContent = `${getLanguageLabel(sourceCode)} 음성을 인식해 ${getLanguageLabel(targetCode)} 자막으로 번역합니다.`;
+    subtitleTranslationNote.textContent = `${providerLabels[providerRouting.speech]}가 ${getLanguageLabel(sourceCode)}를 인식하고 ${providerLabels[providerRouting.translation]}가 ${getLanguageLabel(targetCode)} 자막으로 번역합니다.`;
   }
 }
 
 function setSubtitleConversionControlsDisabled(disabled) {
   transcriptionLanguage.disabled = disabled;
   subtitleTargetLanguage.disabled = disabled;
+  if (disabled) {
+    speechProviderSelect.disabled = true;
+    translationProviderSelect.disabled = true;
+  } else {
+    updateProviderRouting();
+  }
 }
 
 function showDetectedLanguage(code) {
   lastDetectedLanguageCode = code;
   transcriptionLanguage.value = code;
   const languageLabel = getLanguageLabel(code);
-  detectedLanguageStatus.textContent = `Gemini 자동 감지: ${languageLabel}.`;
+  detectedLanguageStatus.textContent = `${providerLabels[providerRouting.speech]} 자동 감지: ${languageLabel}.`;
   detectedSourceLanguageNote.textContent = `최근 영상에서 자동 감지: ${languageLabel}. 원본 언어로 사용하려면 직접 선택해 주세요.`;
   useDetectedSourceLanguageButton.disabled = false;
   updateSubtitleTranslationSettings();
@@ -321,12 +756,20 @@ transcriptionLanguage.addEventListener("change", () => {
   for (const entry of videos) {
     if (entry.pendingTranscription
         && entry.pendingTranscription.languageCode !== transcriptionLanguage.value) {
-      entry.pendingTranscription.languageCode = transcriptionLanguage.value === "auto"
+      const pending = entry.pendingTranscription;
+      pending.languageCode = transcriptionLanguage.value === "auto"
         ? null
         : transcriptionLanguage.value;
-      entry.pendingTranscription.segments = [];
-      entry.pendingTranscription.complete = false;
-      entry.pendingTranscription.srtText = "";
+      pending.requestedSourceLanguage = transcriptionLanguage.value;
+      pending.jobId = crypto.randomUUID();
+      pending.jobStarted = false;
+      pending.jobCompleted = false;
+      pending.transcriptions = [];
+      pending.segments = [];
+      pending.complete = false;
+      pending.srtText = "";
+      pending.chargeQuote = null;
+      pending.chargeStatus = "unconfirmed";
     }
   }
   updateTranscriptionLanguageStatus();
@@ -339,6 +782,15 @@ subtitleTargetLanguage.addEventListener("change", () => {
       entry.pendingTranscription.segments = [];
       entry.pendingTranscription.complete = false;
       entry.pendingTranscription.srtText = "";
+      entry.pendingTranscription.chargeQuote = null;
+      const charged = entry.pendingTranscription.chargeStatus === "charged";
+      entry.pendingTranscription.chargeStatus = "unconfirmed";
+      entry.pendingTranscription.jobCompleted = false;
+      if (charged) {
+        entry.pendingTranscription.transcriptions = [];
+        entry.pendingTranscription.jobId = crypto.randomUUID();
+        entry.pendingTranscription.jobStarted = false;
+      }
     }
   }
   updateSubtitleTranslationSettings();
@@ -403,7 +855,7 @@ function renderVideos() {
     const name = document.createElement("strong");
     name.textContent = entry.file.name;
     const size = document.createElement("small");
-    const aiConfigured = hasGeminiApiKey();
+    const aiConfigured = currentUser && hasSelectedCredential(providerRouting.speech);
     size.textContent = entry.progressMessage || formatBytes(entry.file.size);
     info.append(name, size);
 
@@ -425,7 +877,11 @@ function renderVideos() {
         ? "AI 설정"
         : entry.subtitles.length ? "다시 변환" : "변환 시작";
     generate.disabled = conversionInProgress;
-    generate.title = !aiConfigured ? "변환을 시작하려면 Gemini API 키를 설정하세요." : "";
+    generate.title = !currentUser
+      ? "변환하려면 먼저 Google 계정으로 로그인하세요."
+      : !aiConfigured
+        ? `${providerLabels[providerRouting.speech]} 음성 키를 계정에 추가하세요.`
+        : "";
     generate.addEventListener("click", () => runSubtitleGeneration(entry.id));
 
     const remove = document.createElement("button");
@@ -483,8 +939,9 @@ function updateSubtitleMenu(entry) {
   subtitleInput.disabled = false;
   subtitleStatus.textContent = entry.subtitles.length
     ? `${entry.subtitles.length}개 자막 · 목록에서 언어를 선택하세요.`
-    : "자막 없음 · Gemini로 자막을 만들 수 있어요.";
+    : `자막 없음 · ${providerLabels[providerRouting.speech]}로 원어 자막을 만들 수 있어요.`;
   updateSubtitleDownloadButton(entry);
+  updateJobChargePanel(entry);
 }
 
 function updateSubtitleDownloadButton(entry) {
@@ -492,10 +949,13 @@ function updateSubtitleDownloadButton(entry) {
   const selectedSubtitle = entry && Number.isInteger(selectedIndex)
     ? entry.subtitles[selectedIndex]
     : null;
-  const canDownload = Boolean(selectedSubtitle && selectedSubtitle.srtBlob);
+  const chargeConfirmed = !selectedSubtitle?.requiresCharge || selectedSubtitle.chargeStatus === "charged";
+  const canDownload = Boolean(selectedSubtitle && selectedSubtitle.srtBlob && chargeConfirmed);
   downloadSubtitleButton.hidden = !canDownload;
   downloadSubtitleButton.disabled = !canDownload;
-  downloadSubtitleButton.title = canDownload ? `SRT 다운로드: ${selectedSubtitle.name}` : "";
+  downloadSubtitleButton.title = selectedSubtitle && !chargeConfirmed
+    ? "코인 차감 확정 후 SRT를 다운로드할 수 있습니다."
+    : canDownload ? `SRT 다운로드: ${selectedSubtitle.name}` : "";
 }
 
 function downloadSrt(fileName, blob) {
@@ -523,6 +983,7 @@ function selectVideo(id) {
   playerObjectUrl = URL.createObjectURL(entry.file);
   videoPlayer.src = playerObjectUrl;
   updateSubtitleMenu(entry);
+  updateJobChargePanel(entry);
   renderVideos();
   attachSelectedSubtitle();
 }
@@ -549,6 +1010,8 @@ function removeVideo(id) {
     subtitleInput.disabled = true;
     downloadSubtitleButton.hidden = true;
     downloadSubtitleButton.disabled = true;
+    jobChargePanel.hidden = true;
+    confirmJobChargeButton.disabled = true;
     subtitleStatus.textContent = "자막이 없는 영상은 음성에서 원어 자막을 만들 수 있어요.";
     playerMessage.textContent = "";
     if (videos.length) selectVideo(videos[Math.min(index, videos.length - 1)].id);
@@ -648,8 +1111,15 @@ async function waitForVideoMetadata() {
 function getPendingTranscription(entry, targetLanguageCode) {
   const pending = entry.pendingTranscription || {
     languageCode: transcriptionLanguage.value === "auto" ? null : transcriptionLanguage.value,
+    requestedSourceLanguage: transcriptionLanguage.value,
     targetLanguageCode,
+    jobId: crypto.randomUUID(),
+    jobStarted: false,
+    jobCompleted: false,
+    speechProvider: providerRouting.speech,
+    translationProvider: providerRouting.translation,
     audioSegments: [],
+    transcriptions: [],
     segments: [],
     audioReady: false,
     complete: false,
@@ -660,53 +1130,134 @@ function getPendingTranscription(entry, targetLanguageCode) {
     pending.segments = [];
     pending.complete = false;
     pending.srtText = "";
+    pending.chargeQuote = null;
+    pending.chargeStatus = "unconfirmed";
+    pending.jobCompleted = false;
+    if (pending.chargeStatus === "charged") {
+      pending.transcriptions = [];
+      pending.jobId = crypto.randomUUID();
+      pending.jobStarted = false;
+    }
   }
+  pending.audioSegments ||= [];
+  pending.transcriptions ||= [];
+  pending.segments ||= [];
+  if (pending.speechProvider && pending.speechProvider !== providerRouting.speech) {
+    pending.jobId = crypto.randomUUID();
+    pending.jobStarted = false;
+    pending.jobCompleted = false;
+    pending.transcriptions = [];
+    pending.segments = [];
+    pending.languageCode = transcriptionLanguage.value === "auto" ? null : transcriptionLanguage.value;
+    pending.complete = false;
+    pending.srtText = "";
+    pending.chargeQuote = null;
+    pending.chargeStatus = "unconfirmed";
+    pending.jobCompleted = false;
+  }
+  if (pending.translationProvider && pending.translationProvider !== providerRouting.translation) {
+    pending.segments = [];
+    pending.complete = false;
+    pending.srtText = "";
+    pending.chargeQuote = null;
+    const charged = pending.chargeStatus === "charged";
+    pending.chargeStatus = "unconfirmed";
+    pending.jobCompleted = false;
+    if (charged) {
+      pending.transcriptions = [];
+      pending.jobId = crypto.randomUUID();
+      pending.jobStarted = false;
+    }
+  }
+  pending.speechProvider = providerRouting.speech;
+  pending.translationProvider = providerRouting.translation;
   entry.pendingTranscription = pending;
   return pending;
 }
 
-async function transcribeAudioSegments(entry, apiKey, targetLanguageCode, pending) {
+async function transcribeAudioSegments(entry, targetLanguageCode, pending) {
   if (!pending.audioSegments.length) {
     throw new Error("영상에서 처리할 오디오를 추출하지 못했습니다.");
   }
   if (pending.complete) return pending;
 
+  if (!pending.jobStarted) {
+    const job = await firebaseClient.call("startSubtitleJob", {
+      jobId: pending.jobId,
+      speechProvider: pending.speechProvider,
+      translationProvider: pending.translationProvider,
+      sourceLanguage: pending.requestedSourceLanguage,
+      targetLanguage: targetLanguageCode,
+      expectedSegmentCount: pending.audioSegments.length
+    });
+    updateCreditBalance(job.balance);
+    pending.jobStarted = true;
+  }
+
   reportConversionProgress(
     entry,
-    `오디오 준비 완료 · ${pending.audioSegments.length}개 구간 Gemini 변환 중`,
+    `오디오 준비 완료 · ${pending.audioSegments.length}개 구간 ${providerLabels[pending.speechProvider]} → ${providerLabels[pending.translationProvider]} 처리 중`,
     null
   );
-  for (let index = pending.segments.length; index < pending.audioSegments.length; index += 1) {
+  for (let index = 0; index < pending.audioSegments.length; index += 1) {
+    if (pending.segments[index]) continue;
     const audioSegment = pending.audioSegments[index];
-    const transcription = await transcribeAudio(audioSegment.audioBlob, {
-      apiKey,
-      languageCode: pending.languageCode || transcriptionLanguage.value,
-      targetLanguageCode,
-      onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
-      onLanguageDetected: (languageCode) => {
-        pending.languageCode = languageCode;
-        showDetectedLanguage(languageCode);
-      },
-      onUsage: recordGeminiUsage
-    });
-    pending.languageCode = transcription.languageCode;
-    pending.segments.push({
+    let transcription = pending.transcriptions[index];
+    if (!transcription) {
+      transcription = await transcribeAudio(audioSegment.audioBlob, {
+        provider: pending.speechProvider,
+        jobId: pending.jobId,
+        segmentIndex: index,
+        languageCode: pending.languageCode || pending.requestedSourceLanguage,
+        callFunction: (name, data, options) => firebaseClient.call(name, data, options),
+        onProgress: (message, etaSeconds) => reportConversionProgress(entry, message, etaSeconds),
+        onLanguageDetected: (languageCode) => {
+          pending.languageCode = languageCode;
+          showDetectedLanguage(languageCode);
+        },
+        onUsage: (usage) => recordProviderUsage(usage, "speech")
+      });
+      pending.languageCode = transcription.languageCode;
+      pending.transcriptions[index] = transcription;
+    }
+
+    let translatedSrt = transcription.srtText;
+    if (transcription.languageCode !== targetLanguageCode) {
+      if (!hasSelectedCredential(pending.translationProvider)) {
+        throw new Error(`${providerLabels[pending.translationProvider]} 번역 키를 등록·선택한 뒤 다시 시도해 주세요. 음성 인식 결과는 보관됩니다.`);
+      }
+    }
+    const translation = await firebaseClient.call("translateSubtitleSrt", {
+      jobId: pending.jobId,
+      segmentIndex: index,
+      provider: pending.translationProvider
+    }, { timeout: 300000 });
+    getSrtCueSignatures(translation.srtText);
+    translatedSrt = translation.srtText;
+    if (!translation.skipped) recordProviderUsage(translation.usage, "translation");
+
+    pending.segments[index] = {
       startTime: audioSegment.startTime,
       endTime: audioSegment.endTime,
-      srtText: transcription.srtText
-    });
-    pending.srtText = mergeSrtSegments(pending.segments);
+      srtText: translatedSrt
+    };
+    pending.srtText = mergeSrtSegments(pending.segments.filter(Boolean));
     reportConversionProgress(
       entry,
-      `Gemini 자막 ${pending.segments.length}/${pending.audioSegments.length}개 구간 완료`,
+      `${providerLabels[pending.speechProvider]} 음성 및 ${providerLabels[pending.translationProvider]} 번역 ${pending.segments.filter(Boolean).length}/${pending.audioSegments.length}개 구간 완료`,
       null
     );
+  }
+  if (!pending.jobCompleted) {
+    const completedJob = await firebaseClient.call("completeSubtitleJob", { jobId: pending.jobId });
+    pending.processedAudioSeconds = completedJob.processedAudioSeconds;
+    pending.jobCompleted = true;
   }
   pending.complete = true;
   return pending;
 }
 
-async function transcribeOfflineVideo(entry, apiKey, targetLanguageCode) {
+async function transcribeOfflineVideo(entry, targetLanguageCode) {
   const pending = getPendingTranscription(entry, targetLanguageCode);
   if (!pending.audioReady) {
     pending.audioSegments = await extractMp3Segments(entry.file, {
@@ -715,10 +1266,10 @@ async function transcribeOfflineVideo(entry, apiKey, targetLanguageCode) {
     });
     pending.audioReady = true;
   }
-  return transcribeAudioSegments(entry, apiKey, targetLanguageCode, pending);
+  return transcribeAudioSegments(entry, targetLanguageCode, pending);
 }
 
-async function transcribeCapturedVideo(entry, apiKey, targetLanguageCode) {
+async function transcribeCapturedVideo(entry, targetLanguageCode) {
   await waitForVideoMetadata();
   const pending = getPendingTranscription(entry, targetLanguageCode);
   if (!pending.audioReady) {
@@ -752,7 +1303,7 @@ async function transcribeCapturedVideo(entry, apiKey, targetLanguageCode) {
       await capture.dispose();
     }
   }
-  return transcribeAudioSegments(entry, apiKey, targetLanguageCode, pending);
+  return transcribeAudioSegments(entry, targetLanguageCode, pending);
 }
 
 function parseSubtitle(file, contents) {
@@ -780,17 +1331,18 @@ async function runSubtitleGeneration(id) {
   if (!entry || conversionInProgress) return;
   if (entry.id !== activeVideoId) selectVideo(entry.id);
 
-  const apiKey = geminiApiKey;
   const targetLanguageCode = subtitleTargetLanguage.value;
-  if (!apiKey) {
-    subtitleStatus.textContent = "변환 전에 Gemini AI 설정이 필요합니다.";
-    playerMessage.textContent = "Gemini API 키를 저장한 뒤 다시 변환해 주세요.";
-    openAiSettings("변환을 시작하려면 먼저 Gemini API 키를 등록해 주세요.");
+  if (!currentUser || !firebaseClient) {
+    subtitleStatus.textContent = "변환 전에 Google 로그인이 필요합니다.";
+    playerMessage.textContent = "Google 로그인 후 공급자별 AI 키를 등록해 주세요.";
+    openAiSettings("영상 변환을 시작하려면 먼저 Google 계정으로 로그인해 주세요.");
     return;
   }
-  if (!isHeaderSafeGeminiApiKey(apiKey)) {
-    const message = "저장된 Gemini API 키에 한글 등 비 ASCII 문자가 포함되어 있습니다. AI 설정에서 키를 다시 입력해 주세요.";
-    subtitleStatus.textContent = "Gemini API 키를 확인해 주세요.";
+  const speechProvider = providerRouting.speech;
+  const translationProvider = providerRouting.translation;
+  if (!hasSelectedCredential(speechProvider)) {
+    const message = `${providerLabels[speechProvider]} 음성 키를 계정에 등록하고 선택해 주세요.`;
+    subtitleStatus.textContent = "음성 공급자 키가 필요합니다.";
     playerMessage.textContent = message;
     openAiSettings(message);
     return;
@@ -800,11 +1352,20 @@ async function runSubtitleGeneration(id) {
     subtitleTargetLanguage.focus();
     return;
   }
+  if (transcriptionLanguage.value !== "auto"
+      && transcriptionLanguage.value !== targetLanguageCode
+      && !hasSelectedCredential(translationProvider)) {
+    const message = `${providerLabels[translationProvider]} 번역 키를 계정에 등록하고 선택해 주세요.`;
+    subtitleStatus.textContent = "텍스트 번역 공급자 키가 필요합니다.";
+    playerMessage.textContent = message;
+    openAiSettings(message);
+    return;
+  }
   if (transcriptionLanguage.value === "auto" && !entry.pendingTranscription) {
     lastDetectedLanguageCode = null;
     useDetectedSourceLanguageButton.disabled = true;
-    detectedLanguageStatus.textContent = "Gemini가 이번 영상의 원본 언어를 자동 감지하는 중입니다.";
-    detectedSourceLanguageNote.textContent = "Gemini가 언어를 감지하면 여기에 표시됩니다.";
+    detectedLanguageStatus.textContent = `${providerLabels[speechProvider]}가 이번 영상의 원본 언어를 자동 감지하는 중입니다.`;
+    detectedSourceLanguageNote.textContent = `${providerLabels[speechProvider]}가 언어를 감지하면 여기에 표시됩니다.`;
   }
 
   conversionInProgress = true;
@@ -821,36 +1382,44 @@ async function runSubtitleGeneration(id) {
 
   try {
     const transcription = entry.file.size >= FFMPEG_MAX_INPUT_BYTES
-      ? await transcribeCapturedVideo(entry, apiKey, targetLanguageCode)
-      : await transcribeOfflineVideo(entry, apiKey, targetLanguageCode);
+      ? await transcribeCapturedVideo(entry, targetLanguageCode)
+      : await transcribeOfflineVideo(entry, targetLanguageCode);
     const srtText = transcription.srtText;
+    const pending = entry.pendingTranscription;
+    const quote = await firebaseClient.call("createJobChargeQuote", { jobId: pending.jobId });
+    pending.chargeQuote = quote;
+    pending.chargeStatus = "unconfirmed";
 
     const baseName = entry.file.name.replace(/\.[^.]+$/, "");
     const subtitle = {
       blob: new Blob([srtToVtt(srtText)], { type: "text/vtt;charset=utf-8" }),
       srtBlob: new Blob([srtText], { type: "application/x-subrip;charset=utf-8" }),
       language: targetLanguageCode,
-      name: `${baseName}.${targetLanguageCode}.srt`
+      name: `${baseName}.${targetLanguageCode}.srt`,
+      requiresCharge: true,
+      chargeStatus: "unconfirmed",
+      jobId: pending.jobId,
+      quoteId: quote.quoteId
     };
     entry.subtitles.push(subtitle);
-    entry.pendingTranscription = null;
     updateSubtitleMenu(entry);
     subtitleSelect.value = String(entry.subtitles.length - 1);
     attachSelectedSubtitle();
-    entry.progressMessage = "자막 생성 완료";
+    entry.progressMessage = "번역 완료 · 코인 확인 필요";
     if (entry.id === activeVideoId) {
-      subtitleStatus.textContent = `${getLanguageLabel(targetLanguageCode)} 자막 생성이 완료됐어요.`;
-      playerMessage.textContent = "생성한 SRT는 다운로드 버튼으로 저장할 수 있습니다.";
+      subtitleStatus.textContent = `${getLanguageLabel(targetLanguageCode)} 자막 생성 완료 · 실제 처리 시간으로 계산한 코인 차감액을 확인해 주세요.`;
+      playerMessage.textContent = "코인 차감 확정 후 SRT를 다운로드할 수 있습니다.";
     }
+    updateJobChargePanel(entry);
   } catch (error) {
     entry.progressMessage = `실패: ${error.message}`;
     if (transcriptionLanguage.value === "auto") {
-      detectedLanguageStatus.textContent = "Gemini 자동 감지 또는 자막 생성에 실패했습니다. 아래 오류를 확인해 주세요.";
+      detectedLanguageStatus.textContent = `${providerLabels[speechProvider]} 자동 감지 또는 자막 생성에 실패했습니다. 아래 오류를 확인해 주세요.`;
     }
     if (entry.id === activeVideoId) {
       const pending = entry.pendingTranscription;
       const hasSavedProgress = pending
-        && (pending.audioSegments?.length || pending.segments?.length);
+        && (pending.audioSegments?.length || pending.transcriptions?.length || pending.segments?.length);
       subtitleStatus.textContent = hasSavedProgress
         ? "자막 생성이 중단됐습니다. 다시 누르면 완료된 단계부터 이어집니다."
         : "자막 생성에 실패했습니다.";
@@ -907,11 +1476,58 @@ subtitleInput.addEventListener("change", async (event) => {
 });
 
 subtitleSelect.addEventListener("change", attachSelectedSubtitle);
+confirmJobChargeButton.addEventListener("click", async () => {
+  const entry = videos.find((video) => video.id === activeVideoId);
+  const pending = entry && entry.pendingTranscription;
+  const quote = pending && pending.chargeQuote;
+  if (!currentUser || !firebaseClient || !entry || !pending || !quote || pending.chargeStatus === "charged") return;
+
+  confirmJobChargeButton.disabled = true;
+  jobChargeStatus.textContent = "서버에서 quote, 잔액 및 중복 차감을 확인하고 있습니다.";
+  try {
+    const result = await firebaseClient.call("confirmJobCharge", {
+      jobId: pending.jobId,
+      quoteId: quote.quoteId
+    });
+    pending.chargeStatus = "charged";
+    pending.chargeResult = result;
+    entry.subtitles.forEach((subtitle) => {
+      if (subtitle.jobId === pending.jobId) subtitle.chargeStatus = "charged";
+    });
+    updateCreditBalance(result.balance);
+    updateJobChargePanel(entry);
+    updateSubtitleDownloadButton(entry);
+    subtitleStatus.textContent = `${formatUsageCount(result.coinAmount)} 코인 차감이 확정됐어요. 이제 SRT를 다운로드할 수 있습니다.`;
+    playerMessage.textContent = "SRT 다운로드를 눌러 원하는 위치에 저장하세요.";
+  } catch (error) {
+    const errorCode = String(error.code || "").split("/").pop();
+    if (errorCode === "deadline-exceeded") {
+      try {
+        const renewedQuote = await firebaseClient.call("createJobChargeQuote", { jobId: pending.jobId });
+        pending.chargeQuote = renewedQuote;
+        entry.subtitles.forEach((subtitle) => {
+          if (subtitle.jobId === pending.jobId) subtitle.quoteId = renewedQuote.quoteId;
+        });
+        jobChargeStatus.textContent = "기존 quote가 만료되어 최신 처리량으로 다시 계산했습니다. 확인 후 다시 확정해 주세요.";
+      } catch (quoteError) {
+        jobChargeStatus.textContent = `새 코인 quote를 만들지 못했습니다: ${quoteError.message}`;
+      }
+    } else {
+      jobChargeStatus.textContent = `코인 차감이 확정되지 않았습니다: ${error.message}`;
+    }
+  } finally {
+    updateJobChargePanel(entry);
+    updateSubtitleDownloadButton(entry);
+  }
+});
+
 downloadSubtitleButton.addEventListener("click", () => {
   const entry = videos.find((video) => video.id === activeVideoId);
   const selectedIndex = Number.parseInt(subtitleSelect.value, 10);
   const subtitle = entry && Number.isInteger(selectedIndex) ? entry.subtitles[selectedIndex] : null;
-  if (subtitle && subtitle.srtBlob) downloadSrt(subtitle.name, subtitle.srtBlob);
+  if (subtitle && subtitle.srtBlob && (!subtitle.requiresCharge || subtitle.chargeStatus === "charged")) {
+    downloadSrt(subtitle.name, subtitle.srtBlob);
+  }
 });
 videoPlayer.addEventListener("error", () => {
   if (!videoPlayer.src) return;
@@ -949,12 +1565,13 @@ function updateTranslationButton() {
   const sourceLanguage = sourceLanguageSelect.value;
   const targetLanguage = targetLanguageSelect.value;
   const languagesSelected = Boolean(sourceLanguage && targetLanguage);
+  const sameLanguage = sourceLanguage && sourceLanguage === targetLanguage;
   translateButton.disabled = translationInProgress
-    || !languagesSelected;
+    || !languagesSelected
+    || !currentUser
+    || (!sameLanguage && !hasSelectedCredential(providerRouting.translation));
   if (!translationInProgress) {
-    translateButton.innerHTML = sourceLanguage && sourceLanguage === targetLanguage
-      ? '원어 자막 만들기 <span aria-hidden="true">↗</span>'
-      : '번역 테스트 <span aria-hidden="true">↗</span>';
+    translateButton.innerHTML = '번역 또는 SRT 확인 <span aria-hidden="true">↗</span>';
   }
 }
 
@@ -965,47 +1582,17 @@ function updateTranslationSelection() {
   const sourceLanguage = sourceLanguageSelect.value;
   const targetLanguage = targetLanguageSelect.value;
   const languagesSelected = Boolean(sourceLanguage && targetLanguage);
-  if (!hasGeminiApiKey()) {
-    translationStatus.textContent = "먼저 AI 설정에서 Gemini API 키를 등록해 주세요.";
+  if (!currentUser) {
+    translationStatus.textContent = "Google 로그인 후 번역할 수 있습니다.";
   } else if (!languagesSelected) {
     translationStatus.textContent = "원본 언어와 번역 언어를 모두 선택해 주세요.";
   } else if (sourceLanguage === targetLanguage) {
-    translationStatus.textContent = `${getLanguageLabel(sourceLanguage)} 원어 자막을 만들도록 선택되었습니다.`;
+    translationStatus.textContent = `${getLanguageLabel(sourceLanguage)} 원문으로 같아 번역 API 호출을 생략합니다.`;
+  } else if (!hasSelectedCredential(providerRouting.translation)) {
+    translationStatus.textContent = `${providerLabels[providerRouting.translation]} 키를 등록하고 선택해 주세요.`;
   } else {
-    translationStatus.textContent = `${getLanguageLabel(sourceLanguage)} → ${getLanguageLabel(targetLanguage)} 번역으로 선택되었습니다.`;
+    translationStatus.textContent = `${providerLabels[providerRouting.translation]} · ${getLanguageLabel(sourceLanguage)} → ${getLanguageLabel(targetLanguage)} 번역 준비 완료.`;
   }
-}
-
-async function requestGeminiText(apiKey, instruction, text) {
-  if (!isHeaderSafeGeminiApiKey(apiKey)) {
-    throw new Error("Gemini API 키는 ASCII 문자로 입력해 주세요.");
-  }
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey
-    },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: instruction }] },
-      contents: [{ role: "user", parts: [{ text }] }],
-      generationConfig: { temperature: 0.2 }
-    })
-  });
-  const payload = await response.json();
-  if (!response.ok) {
-    const detail = payload.error && payload.error.message ? payload.error.message : `HTTP ${response.status}`;
-    throw new Error(detail);
-  }
-
-  const output = payload.candidates
-    ?.flatMap((candidate) => candidate.content?.parts || [])
-    .map((part) => part.text || "")
-    .join("")
-    .trim();
-  recordGeminiUsage(payload.usageMetadata || null);
-  if (!output) throw new Error("Gemini에서 번역 결과를 받지 못했습니다.");
-  return output;
 }
 
 function getSrtCueSignatures(srtText) {
@@ -1022,7 +1609,7 @@ function getSrtCueSignatures(srtText) {
     const cueNumber = lines[0].trim();
     const timestamp = lines[1] && lines[1].trim();
     if (!/^\d+$/.test(cueNumber)
-        || !/^\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}[,.]\d{3}$/.test(timestamp || "")
+        || !/^\d{2,}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2,}:\d{2}:\d{2}[,.]\d{3}$/.test(timestamp || "")
         || !lines.slice(2).join("\n").trim()) {
       throw new Error("SRT 형식이 올바르지 않습니다.");
     }
@@ -1030,27 +1617,32 @@ function getSrtCueSignatures(srtText) {
   });
 }
 
-async function translateSrtWithGemini(srtText, sourceLanguageCode, targetLanguageCode, apiKey) {
-  const sourceLanguage = getLanguageByCode(sourceLanguageCode);
-  const targetLanguage = getLanguageByCode(targetLanguageCode);
-  if (!sourceLanguage || !targetLanguage) throw new Error("원본 언어와 변환 언어를 확인해 주세요.");
-
+async function translateSrtWithProvider(srtText, sourceLanguageCode, targetLanguageCode, provider) {
   const sourceCues = getSrtCueSignatures(srtText);
-  const instruction = [
-    `Translate only the subtitle dialogue from ${sourceLanguage.name} to ${targetLanguage.name}.`,
-    "Return only valid SRT without markdown.",
-    "Preserve every cue number, timestamp, cue order, and line break exactly. Translate only dialogue text."
-  ].join(" ");
-  const translatedSrt = (await requestGeminiText(apiKey, instruction, srtText))
-    .replace(/^```(?:srt)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-  const translatedCues = getSrtCueSignatures(translatedSrt);
+  const result = await firebaseClient.call("translateSubtitleSrt", {
+    provider,
+    srtText,
+    sourceLanguage: sourceLanguageCode,
+    targetLanguage: targetLanguageCode
+  }, { timeout: 300000 });
+  const translatedCues = getSrtCueSignatures(result.srtText);
   if (sourceCues.length !== translatedCues.length
       || sourceCues.some((cue, index) => cue !== translatedCues[index])) {
-    throw new Error("Gemini 번역 결과에서 자막 번호나 타임코드가 변경됐습니다. 다시 시도해 주세요.");
+    throw new Error("번역 결과에서 자막 번호나 타임코드가 변경됐습니다.");
   }
-  return translatedSrt;
+  recordProviderUsage(result.usage, "translation");
+  return result.srtText;
+}
+
+async function translateTextWithProvider(text, sourceLanguageCode, targetLanguageCode, provider) {
+  const result = await firebaseClient.call("translateSubtitleText", {
+    provider,
+    text,
+    sourceLanguage: sourceLanguageCode,
+    targetLanguage: targetLanguageCode
+  }, { timeout: 180000 });
+  recordProviderUsage(result.usage, "translation");
+  return result.text;
 }
 
 sourceLanguageSelect.addEventListener("change", updateTranslationSelection);
@@ -1069,48 +1661,49 @@ translateButton.addEventListener("click", async () => {
     (sourceLanguageCode ? targetLanguageSelect : sourceLanguageSelect).focus();
     return;
   }
-  const sourceLanguage = getLanguageByCode(sourceLanguageCode).name;
-  const targetLanguage = getLanguageByCode(targetLanguageCode).name;
-  const apiKey = geminiApiKey;
-  const text = sourceText.value.trim();
-  if (!apiKey) {
-    translationStatus.textContent = "먼저 AI 설정에서 Gemini API 키를 등록해 주세요.";
-    openAiSettings("번역 테스트를 시작하려면 Gemini API 키를 등록해 주세요.");
+  if (!currentUser || !firebaseClient) {
+    translationStatus.textContent = "Google 로그인 후 번역할 수 있습니다.";
+    accountAuthButton.focus();
     return;
   }
+  const sourceLanguage = getLanguageByCode(sourceLanguageCode).name;
+  const targetLanguage = getLanguageByCode(targetLanguageCode).name;
+  const text = sourceText.value.trim();
   if (!text) {
     translationStatus.textContent = "번역할 문장이나 SRT를 입력해 주세요.";
     sourceText.focus();
     return;
   }
+  const provider = providerRouting.translation;
+  const sameLanguage = sourceLanguageCode === targetLanguageCode;
+  if (!sameLanguage && !hasSelectedCredential(provider)) {
+    const message = `${providerLabels[provider]} 키를 등록하고 선택해 주세요.`;
+    translationStatus.textContent = message;
+    openAiSettings(message);
+    return;
+  }
 
   translationInProgress = true;
   updateTranslationButton();
-  const sameLanguage = sourceLanguageCode === targetLanguageCode;
-  translateButton.textContent = sameLanguage ? "자막 생성 중…" : "번역 중…";
+  translateButton.textContent = sameLanguage ? "원문 확인 중…" : "번역 중…";
   translationStatus.textContent = sameLanguage
-    ? `Google Gemini에 ${sourceLanguage} 원어 자막 생성을 요청하고 있어요.`
-    : `Google Gemini에 ${sourceLanguage} → ${targetLanguage} 번역을 요청하고 있어요.`;
+    ? `${sourceLanguage} 원문과 목표 언어가 같아 번역 API 호출을 생략합니다.`
+    : `${providerLabels[provider]}에 ${sourceLanguage} → ${targetLanguage} 번역을 요청하고 있어요.`;
   translatedText.value = "";
 
-  const instruction = [
-    sameLanguage
-      ? `Create subtitles in ${sourceLanguage} from the following text without translating it.`
-      : `Translate the following subtitle text into ${targetLanguage}.`,
-    `The source language is ${sourceLanguage}.`,
-    sameLanguage
-      ? "Keep dialogue in its original language and wording. Do not translate or paraphrase it."
-      : "Preserve all SRT sequence numbers and timestamps exactly. Translate only dialogue lines.",
-    "Preserve all SRT sequence numbers and timestamps exactly.",
-    "Keep line breaks, speaker labels, and meaning. Return only the translated text without markdown."
-  ].join(" ");
-
   try {
-    const output = await requestGeminiText(apiKey, instruction, text);
+    let output = text;
+    if (!sameLanguage) {
+      if (text.includes("-->")) {
+        output = await translateSrtWithProvider(text, sourceLanguageCode, targetLanguageCode, provider);
+      } else {
+        output = await translateTextWithProvider(text, sourceLanguageCode, targetLanguageCode, provider);
+      }
+    }
     translatedText.value = output;
     translationStatus.textContent = sameLanguage
-      ? "원어 자막 생성 완료 · 실제 Gemini 응답입니다. 결과를 검토해 주세요."
-      : "번역 완료 · 실제 Gemini 응답입니다. 결과를 검토해 주세요.";
+      ? "원문과 목표 언어가 같아 입력 내용을 그대로 표시했습니다."
+      : `${providerLabels[provider]} 번역 완료 · 결과를 검토해 주세요.`;
   } catch (error) {
     translationStatus.textContent = `번역 요청 실패: ${error.message}`;
   } finally {

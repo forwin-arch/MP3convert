@@ -1,0 +1,3 @@
+.firebase/
+.firebase-emulators/
+firestore-debug.log

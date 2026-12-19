@@ -1,12 +1,8 @@
-import { getLanguageByCode } from "./language-catalog.js";
-
 const FFMPEG_PACKAGE = "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/";
 const FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
-const GEMINI_MODEL = "gemini-3.8-flash";
-export const MAX_INLINE_AUDIO_BYTES = 10 * 1024 * 1024;
+export const MAX_FUNCTION_AUDIO_BYTES = 6 * 1024 * 1024;
 export const FFMPEG_MAX_INPUT_BYTES = 2 * 1024 * 1024 * 1024;
 export const SUBTITLE_AUDIO_SEGMENT_SECONDS = 180;
-const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
 let ffmpegInstance = null;
 let ffmpegLoadPromise = null;
@@ -247,8 +243,8 @@ export function createVideoAudioCapture(videoElement, {
       if (!audioBlob.size) {
         throw new Error("이 영상에서 오디오를 캡처하지 못했습니다. 영상에 지원되는 오디오 트랙이 있는지 확인해 주세요.");
       }
-      if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
-        throw new Error("녹음된 오디오 구간이 10MB를 넘었습니다. 더 짧은 오디오 구간으로 다시 시도해 주세요.");
+      if (audioBlob.size > MAX_FUNCTION_AUDIO_BYTES) {
+        throw new Error("녹음된 오디오 구간이 Firebase 함수 요청 한도를 넘었습니다. 더 짧은 오디오 구간으로 다시 시도해 주세요.");
       }
 
       return {
@@ -335,8 +331,8 @@ export async function extractMp3Segments(videoFile, {
       const audioBytes = await ffmpeg.readFile(path);
       if (!audioBytes.length) throw new Error("추출된 MP3 구간이 비어 있습니다.");
       const audioBlob = new Blob([audioBytes], { type: "audio/mpeg" });
-      if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
-        throw new Error("추출된 오디오 구간이 Gemini의 10MB 전송 한도를 넘었습니다.");
+      if (audioBlob.size > MAX_FUNCTION_AUDIO_BYTES) {
+        throw new Error("추출된 오디오 구간이 Firebase 함수 요청 한도를 넘었습니다. 구간 길이를 줄여 다시 시도해 주세요.");
       }
       segments.push({ audioBlob, startTime, endTime });
       onProgress(`로컬 오디오 ${segments.length}개 구간 준비 완료`, null);
@@ -402,7 +398,7 @@ function normalizeSrt(text) {
 function validateSrt(text) {
   const cleaned = normalizeSrt(text);
   const blocks = cleaned.split(/\n\s*\n/).filter(Boolean);
-  if (!blocks.length) throw new Error("Gemini가 자막 문장을 반환하지 않았습니다.");
+  if (!blocks.length) throw new Error("음성 공급자가 자막 문장을 반환하지 않았습니다.");
 
   return blocks.map((block, index) => {
     const lines = block.split("\n");
@@ -411,154 +407,45 @@ function validateSrt(text) {
     if (cueNumber !== String(index + 1)
         || !/^\d{2,}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2,}:\d{2}:\d{2}[,.]\d{3}$/.test(timestamp || "")
         || !lines.slice(2).join("\n").trim()) {
-      throw new Error("Gemini가 올바른 SRT 번호, 타임코드 또는 자막 문장을 반환하지 않았습니다.");
+      throw new Error("음성 공급자가 올바른 SRT 번호, 타임코드 또는 자막 문장을 반환하지 않았습니다.");
     }
     return `${cueNumber}\n${timestamp}\n${lines.slice(2).join("\n").trim()}`;
   }).join("\n\n");
 }
 
-function normalizeLanguageCode(value) {
-  const code = String(value || "").trim().toLowerCase().replace(/_/g, "-").split("-")[0];
-  return getLanguageByCode(code) ? code : null;
-}
-
-function delay(milliseconds) {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
-}
-
-async function requestGeminiContent(apiKey, requestBody, onProgress) {
-  const maximumRetries = 2;
-  for (let attempt = 0; attempt <= maximumRetries; attempt += 1) {
-    let response;
-    try {
-      response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey
-        },
-        body: JSON.stringify(requestBody)
-      });
-    } catch (error) {
-      if (attempt === maximumRetries) throw new Error(`Gemini 네트워크 요청 실패: ${error.message}`);
-      onProgress(`Gemini 연결이 일시적으로 실패해 재시도합니다 (${attempt + 1}/${maximumRetries})...`, null);
-      await delay(1000 * (attempt + 1));
-      continue;
-    }
-
-    const payload = await response.json();
-    if (response.ok) return payload;
-
-    const detail = payload.error && payload.error.message ? payload.error.message : `HTTP ${response.status}`;
-    if (!RETRYABLE_STATUS_CODES.has(response.status) || attempt === maximumRetries) {
-      throw new Error(`HTTP ${response.status}: ${detail}`);
-    }
-    onProgress(`Gemini 서버가 혼잡해 재시도합니다 (${attempt + 1}/${maximumRetries})...`, null);
-    await delay(1000 * (attempt + 1));
-  }
-  throw new Error("Gemini 요청을 완료하지 못했습니다.");
-}
-
-function getResponseText(payload) {
-  return payload.candidates
-    ?.flatMap((candidate) => candidate.content?.parts || [])
-    .map((part) => part.text || "")
-    .join("")
-    .trim();
-}
-
-async function transcribeWithGemini(audioBlob, apiKey, requestedLanguageCode, targetLanguageCode, onProgress, onLanguageDetected, onUsage) {
-  if (audioBlob.size > MAX_INLINE_AUDIO_BYTES) {
-    throw new Error("Gemini 인라인 전송은 오디오 10MB 이하만 지원합니다. 더 짧은 오디오 구간으로 나눠 다시 시도해 주세요.");
-  }
-
-  const requestedLanguage = requestedLanguageCode === "auto"
-    ? null
-    : getLanguageByCode(requestedLanguageCode);
-  if (requestedLanguageCode !== "auto" && !requestedLanguage) {
-    throw new Error("원본 언어를 다시 선택해 주세요.");
-  }
-  const targetLanguage = targetLanguageCode ? getLanguageByCode(targetLanguageCode) : null;
-  if (targetLanguageCode && !targetLanguage) {
-    throw new Error("변환 언어를 다시 선택해 주세요.");
-  }
-
-  const languageInstruction = requestedLanguage
-    ? `Transcribe the speech in ${requestedLanguage.name}. Use languageCode "${requestedLanguage.code}".`
-    : "Detect the primary spoken language and use its supported ISO language code in languageCode.";
-  const subtitleInstruction = targetLanguage
-    ? `Create subtitles in ${targetLanguage.name}. Translate the dialogue into this language; if the speech is already in this language, transcribe it directly. Do not summarize.`
-    : "Transcribe the speech verbatim in its original language. Do not translate or summarize.";
-  onProgress("Gemini가 음성을 인식하고 원본 언어를 확인하는 중...", null);
-
-  let payload;
-  try {
-    payload = await requestGeminiContent(apiKey, {
-      contents: [{
-        role: "user",
-        parts: [
-          {
-            text: [
-              languageInstruction,
-              subtitleInstruction,
-              "Return a JSON object with exactly two string properties: languageCode and srtText.",
-              "srtText must be valid SRT with sequential cue numbers and HH:MM:SS,mmm timestamps."
-            ].join(" ")
-          },
-          {
-            inlineData: {
-              mimeType: audioBlob.type.split(";")[0] || "audio/mpeg",
-              data: await blobToBase64(audioBlob)
-            }
-          }
-        ]
-      }],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: "application/json"
-      }
-    }, onProgress);
-  } catch (error) {
-    throw new Error(`Gemini 자막 생성 실패: ${error.message}`);
-  }
-  onUsage(payload.usageMetadata || null);
-
-  const output = getResponseText(payload);
-  if (!output) throw new Error("Gemini에서 자막 결과를 받지 못했습니다.");
-
-  let result;
-  try {
-    result = JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
-  } catch (error) {
-    throw new Error(`Gemini 응답을 JSON으로 읽지 못했습니다: ${error.message}`);
-  }
-  if (!result || typeof result.srtText !== "string") {
-    throw new Error("Gemini 응답에 SRT 자막이 없습니다.");
-  }
-
-  const languageCode = requestedLanguage
-    ? requestedLanguage.code
-    : normalizeLanguageCode(result.languageCode);
-  if (!languageCode) {
-    throw new Error("Gemini가 원본 언어를 감지하지 못했습니다. 원본 언어를 직접 선택해 다시 시도해 주세요.");
-  }
-
-  if (!requestedLanguage) onLanguageDetected(languageCode);
-  return {
-    srtText: validateSrt(result.srtText),
-    languageCode,
-    usageMetadata: payload.usageMetadata || null
-  };
-}
-
 export async function transcribeAudio(audioBlob, {
-  apiKey,
+  provider,
+  jobId,
+  segmentIndex,
   languageCode,
-  targetLanguageCode,
+  callFunction,
   onProgress = () => {},
   onLanguageDetected = () => {},
   onUsage = () => {}
 }) {
-  if (!apiKey) throw new Error("Gemini API 키를 입력해 주세요.");
-  return transcribeWithGemini(audioBlob, apiKey, languageCode, targetLanguageCode, onProgress, onLanguageDetected, onUsage);
+  if (!audioBlob || audioBlob.size > MAX_FUNCTION_AUDIO_BYTES) {
+    throw new Error("오디오 구간이 서버 함수 요청 한도를 넘었습니다. 구간 길이를 줄여 다시 시도해 주세요.");
+  }
+  if (typeof callFunction !== "function") throw new Error("Firebase 변환 함수를 사용할 수 없습니다.");
+  onProgress(`${provider} 음성 인식 요청 중...`, null);
+  const result = await callFunction("transcribeAudioSegment", {
+    jobId,
+    segmentIndex,
+    languageCode: languageCode || "auto",
+    mimeType: audioBlob.type.split(";")[0] || "audio/mpeg",
+    audioBase64: await blobToBase64(audioBlob)
+  }, { timeout: 300000 });
+  if (!result || typeof result.srtText !== "string" || typeof result.languageCode !== "string") {
+    throw new Error("음성 공급자 응답 형식이 올바르지 않습니다.");
+  }
+  const transcription = {
+    srtText: validateSrt(result.srtText),
+    languageCode: result.languageCode,
+    usage: result.usage || null,
+    audioDurationSeconds: result.audioDurationSeconds
+  };
+  if (languageCode === "auto") onLanguageDetected(transcription.languageCode);
+  onUsage(transcription.usage);
+  onProgress(`${provider} 음성 인식 완료`, null);
+  return transcription;
 }

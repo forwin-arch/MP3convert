@@ -7,7 +7,8 @@
   <meta name="description" content="영상 재생과 자막 번역을 한 곳에서 테스트하는 모바일 우선 자막 작업실">
   <title>Subly — 영상 자막 작업실</title>
   <link rel="stylesheet" href="styles.css">
-  <script type="module" src="app.js?v=20261212-offline-batch"></script>
+  <script src="firebase-config.js"></script>
+  <script type="module" src="app.js?v=20261219-full-plan"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -21,15 +22,16 @@
         <a class="nav-link active" href="#workspace"><span aria-hidden="true">▦</span> 작업실</a>
         <a class="nav-link" href="#library"><span aria-hidden="true">▤</span> 내 영상</a>
         <a class="nav-link" href="#ai-settings"><span aria-hidden="true">⚙</span> AI 설정</a>
+        <a class="nav-link" href="#coins"><span aria-hidden="true">◎</span> 코인 충전</a>
         <a class="nav-link" href="#translation-lab"><span aria-hidden="true">文</span> 번역 테스트</a>
       </nav>
       <div class="sidebar-bottom">
         <div class="credit-card">
-          <span class="credit-label">예상 이용 요금</span>
-          <strong>1시간 <span>₩1,000</span></strong>
-          <small>가격 검토용 · 결제 미연동</small>
+          <span class="credit-label">내 코인 잔액</span>
+          <strong><span id="sidebar-credit-balance">로그인 후 확인</span></strong>
+          <small>서버 기준 잔액 · 사용 전 확인 및 확정</small>
         </div>
-        <p class="sidebar-note">브라우저 데모<br>Gemini 음성 인식과 번역을 사용합니다.</p>
+        <p class="sidebar-note">짧은 영상 웹 변환<br>음성 AI와 번역 AI를 따로 선택합니다.</p>
       </div>
     </aside>
 
@@ -37,6 +39,10 @@
       <header class="topbar">
         <div class="mobile-brand"><span class="brand-mark">S</span> subly<span class="brand-period">.</span></div>
         <div class="topbar-spacer"></div>
+        <span id="account-status" class="account-status" role="status">Firebase 미설정</span>
+        <span id="topbar-credit-balance" class="credit-balance" aria-live="polite">-- 코인</span>
+        <button id="account-auth-button" class="button button-secondary account-button" type="button">Google 로그인</button>
+        <button id="account-logout-button" class="button button-secondary account-button" type="button" hidden>로그아웃</button>
         <span class="demo-pill"><span></span> 프로토타입</span>
         <a class="topbar-link" href="#ai-settings">AI 설정</a>
         <a class="topbar-link" href="#how-it-works">서비스 안내</a>
@@ -46,7 +52,7 @@
         <div class="hero-copy">
           <p class="eyebrow">VIDEO · SUBTITLE · TRANSLATE</p>
           <h1>영상의 언어 장벽을<br><span>가볍게 넘어요.</span></h1>
-          <p class="hero-description">영상 음성을 Gemini로 자막화하고 원하는 언어로 변환해 보세요.</p>
+          <p class="hero-description">선택한 음성 AI로 원어 자막을 만들고, 별도의 번역 AI로 원하는 언어의 자막을 완성하세요.</p>
           <a class="button button-primary" href="#library">영상 열기 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -64,7 +70,7 @@
       <section class="metric-row" aria-label="서비스 요약">
         <article class="metric-card">
           <span class="metric-icon purple" aria-hidden="true">◷</span>
-          <div><small>기준 요금</small><strong>₩1,000 <em>/ 영상 1시간</em></strong></div>
+          <div><small>사용 요금</small><strong>작업 완료 후 코인 확인</strong></div>
         </article>
         <article class="metric-card">
           <span class="metric-icon green" aria-hidden="true">◎</span>
@@ -72,7 +78,7 @@
         </article>
         <article class="metric-card">
           <span class="metric-icon orange" aria-hidden="true">文</span>
-          <div><small>번역 테스트</small><strong>Gemini Flash-Lite 연결</strong></div>
+          <div><small>AI 공급자</small><strong>음성·번역 기능별 선택</strong></div>
         </article>
       </section>
 
@@ -118,7 +124,7 @@
               <div class="subtitle-language-controls">
                 <label for="transcription-language">원본 언어
                   <select id="transcription-language">
-                    <option value="auto">자동 감지 · Gemini</option>
+                    <option value="auto">자동 감지 · 선택한 음성 AI</option>
                   </select>
                 </label>
                 <span aria-hidden="true">→</span>
@@ -128,9 +134,17 @@
               </div>
             </div>
             <p id="subtitle-ai-settings-hint" class="conversion-note" role="status">변환 AI: Gemini · <a href="#ai-settings">AI 설정에서 API 키 등록</a></p>
-            <p id="detected-language-status" class="language-detection-status" role="status">Gemini가 원본 음성 언어를 자동 감지합니다.</p>
-            <p id="subtitle-translation-note" class="conversion-note" role="status">Gemini가 음성을 인식하고 선택한 변환 언어로 자막을 생성합니다.</p>
-            <p id="conversion-note" class="conversion-note">2GB 미만 영상은 FFmpeg로 오디오를 로컬에서 추출·분할한 뒤 Gemini로 일괄 변환합니다. 2GB 이상 영상만 브라우저에서 재생해 오디오를 캡처하므로 전체 재생 시간이 필요합니다. 두 방식 모두 실시간 자막 번역은 아니며 결과는 처리가 끝난 뒤 표시됩니다. 오디오 구간은 Gemini API로 전송되며 API 사용료가 발생할 수 있습니다.</p>
+            <p id="detected-language-status" class="language-detection-status" role="status">선택한 음성 AI가 원본 음성 언어를 감지합니다.</p>
+            <p id="subtitle-translation-note" class="conversion-note" role="status">음성 인식 후 선택한 번역 AI가 SRT 대사만 번역합니다.</p>
+            <p id="conversion-note" class="conversion-note">기존 짧은 영상 웹 흐름은 기기에서 오디오를 추출·분할한 뒤 인증된 Firebase 함수로 전송합니다. 원본 영상은 업로드하지 않습니다. 오디오 구간은 선택한 공급자로 전송되고 해당 키 소유자의 공급자 계정에 AI 사용료가 청구될 수 있습니다.</p>
+            <div id="job-charge-panel" class="job-charge-panel" hidden>
+              <div>
+                <span class="eyebrow">작업 코인 정산</span>
+                <strong id="job-charge-details">전체 작업을 완료한 뒤 예상 차감액이 표시됩니다.</strong>
+                <p id="job-charge-status" role="status">확정 전에는 코인이 차감되지 않으며 SRT 다운로드도 잠깁니다.</p>
+              </div>
+              <button id="confirm-job-charge" class="button button-primary" type="button" disabled>코인 차감 확정</button>
+            </div>
             <div class="video-stage">
               <video id="video-player" controls playsinline preload="metadata">
                 브라우저가 HTML 영상 재생을 지원하지 않습니다.
@@ -160,43 +174,89 @@
             <p class="eyebrow">AI CONFIGURATION</p>
             <h2>AI 설정</h2>
           </div>
-          <span class="beta-label">기기별 저장</span>
+          <span class="beta-label">계정 동기화</span>
         </div>
         <div class="ai-settings-layout">
           <div class="ai-settings-panel panel">
             <div class="ai-provider-heading">
               <div>
-                <p class="eyebrow">변환 AI</p>
-                <h3>Google Gemini</h3>
-                <p>현재 영상 음성 자막 생성과 자막 번역에 Gemini를 사용합니다.</p>
+                <p class="eyebrow">공급자 자격 증명</p>
+                <h3>내 AI 키</h3>
+                <p>Google 로그인은 공급자 키를 가져오지 않습니다. 발급받은 키를 직접 등록하세요.</p>
               </div>
-              <span class="provider-status">사용 가능</span>
+              <span class="provider-status">로그인 필요</span>
             </div>
-            <label class="ai-key-field" for="gemini-api-key">Gemini API 키
-              <input id="gemini-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
-              <small>저장된 키는 다시 표시하지 않습니다. 새 키를 입력하면 교체됩니다.</small>
+            <div class="provider-routing-grid">
+              <label class="ai-key-field" for="speech-provider-select">음성 자막 생성 AI
+                <select id="speech-provider-select" disabled>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="openai">OpenAI</option>
+                </select>
+                <small>오디오에서 원어와 타임코드 자막을 생성합니다.</small>
+              </label>
+              <label class="ai-key-field" for="translation-provider-select">텍스트 번역 AI
+                <select id="translation-provider-select" disabled>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="deepl">DeepL</option>
+                  <option value="anthropic">Anthropic</option>
+                </select>
+                <small>생성된 SRT의 대사만 번역합니다.</small>
+              </label>
+            </div>
+            <p id="provider-routing-status" class="ai-usage-note" role="status">음성 AI와 번역 AI는 별도로 선택합니다. 각 기능에 등록된 공급자 키가 필요합니다.</p>
+            <label class="ai-key-field" for="provider-key-provider">AI 공급자
+              <select id="provider-key-provider">
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+                <option value="deepl">DeepL</option>
+                <option value="anthropic">Anthropic</option>
+              </select>
+            </label>
+            <label class="ai-key-field" for="provider-key-label">표시 이름
+              <input id="provider-key-label" type="text" maxlength="40" autocomplete="off" placeholder="예: 개인 Gemini">
+            </label>
+            <label class="ai-key-field" for="provider-api-key">API 키
+              <input id="provider-api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="공급자에서 발급한 API 키">
+              <small>키 원문은 저장 후 다시 표시하지 않으며, 브라우저 응답으로 돌려주지 않습니다.</small>
             </label>
             <div class="ai-settings-actions">
-              <button id="save-ai-settings" class="button button-primary" type="button">이 브라우저에 저장</button>
-              <button id="remove-ai-settings" class="button button-secondary" type="button">저장된 키 삭제</button>
-              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">API 키 발급</a>
+              <button id="save-ai-settings" class="button button-primary" type="button">계정에 키 추가</button>
+              <button id="migrate-legacy-key" class="button button-secondary" type="button" hidden>기존 Gemini 키 이전</button>
+              <button id="remove-ai-settings" class="button button-secondary" type="button" hidden>기존 브라우저 키 삭제</button>
             </div>
             <p id="ai-settings-status" class="ai-settings-status" role="status"></p>
-            <p class="security-note">키는 이 브라우저의 로컬 저장소에 암호화 없이 저장되며 같은 기기의 브라우저 프로필에서만 유지됩니다. 폰과 PC 사이에 동기화되지 않습니다. 기기를 공유하거나 공용 기기에서는 저장하지 마세요. 음성과 자막 텍스트는 Gemini로 전송됩니다.</p>
+            <p id="legacy-key-status" class="ai-usage-note" role="status"></p>
+            <div class="provider-credentials-heading"><strong>계정에 등록된 키</strong><span>키 소유자에게 AI 사용료가 청구됩니다.</span></div>
+            <div id="provider-credentials" class="provider-credentials" aria-live="polite">
+              <p class="empty-state">Google 로그인 후 등록된 키를 확인할 수 있습니다.</p>
+            </div>
+            <p class="security-note">키 문서는 Firestore 클라이언트 접근이 차단된 계정 경로에 저장되고 인증된 함수만 사용합니다. Firebase 프로젝트 운영자와 Functions 코드는 키를 사용할 수 있습니다. 키 저장 자체로 AI 사용료가 발생하지 않으며, 해당 키로 공급자를 호출할 때 키 소유자의 공급자 계정에 비용이 청구됩니다.</p>
           </div>
           <aside class="ai-usage-panel panel">
-            <p class="eyebrow">GEMINI API USAGE</p>
-            <h3>사용량 참고</h3>
-            <div class="ai-usage-stats">
-              <div><span>성공한 요청</span><strong id="gemini-request-count">0회</strong></div>
-              <div><span>입력 토큰</span><strong id="gemini-input-tokens">0</strong></div>
-              <div><span>출력 토큰</span><strong id="gemini-output-tokens">0</strong></div>
-              <div><span>총 토큰</span><strong id="gemini-total-tokens">0</strong></div>
-            </div>
-            <p id="gemini-usage-status" class="ai-usage-note" role="status">이 브라우저에서 API 응답으로 확인된 누적치입니다.</p>
+            <p class="eyebrow">PROVIDER USAGE</p>
+            <h3>공급자별 사용량</h3>
+            <p id="provider-usage-status" class="ai-usage-note" role="status">실제 공급자 응답에 포함된 토큰·문자·오디오 초만 각각의 단위로 표시합니다. 응답에 없는 사용량은 추정하지 않습니다.</p>
             <a class="button button-secondary ai-usage-link" href="https://aistudio.google.com/rate-limit?timeRange=last-28-days" target="_blank" rel="noreferrer">Google AI Studio에서 한도 확인 ↗</a>
             <p class="ai-usage-note">남은 무료 한도·크레딧·청구액은 API에서 조회할 수 없어 표시하지 않습니다. 실제 한도와 청구 정보는 Google AI Studio에서 확인하세요.</p>
           </aside>
+        </div>
+      </section>
+
+      <section id="coins" class="section-block">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">SUBLY CREDITS</p>
+            <h2>코인 충전</h2>
+          </div>
+          <span id="coin-topup-balance" class="beta-label">로그인 후 잔액 확인</span>
+        </div>
+        <div class="coin-topup-panel panel">
+          <p id="paypal-payment-status" class="ai-usage-note" role="status">Google 로그인 후 PayPal 직접 결제로 코인을 충전할 수 있습니다.</p>
+          <div id="coin-package-list" class="coin-package-list">
+            <p class="empty-state">PayPal 가맹점 상품 설정이 완료되면 충전 상품이 표시됩니다.</p>
+          </div>
+          <p class="security-note">사용자가 PayPal 결제를 직접 시작하고 승인하면 서버가 결제 완료를 검증한 뒤 해당 코인을 자동 지급합니다. 결제수단은 저장하지 않으며, PayPal 거래 수수료가 적용될 수 있습니다.</p>
         </div>
       </section>
 
@@ -206,11 +266,11 @@
             <p class="eyebrow">TRANSLATION LAB</p>
             <h2>번역 품질 테스트</h2>
           </div>
-          <span class="beta-label">Gemini · AI 설정 키 사용</span>
+          <span id="translation-lab-provider-label" class="beta-label">선택한 텍스트 번역 AI</span>
         </div>
         <div class="translator-layout">
           <div class="translator-panel panel">
-            <p class="provider-note">Gemini API 키는 <a href="#ai-settings">AI 설정</a>에서 관리합니다.</p>
+            <p class="provider-note">번역은 계정에 등록·선택한 텍스트 AI 키로 인증된 함수를 통해 처리됩니다. <a href="#ai-settings">AI 설정</a>에서 공급자와 키를 관리하세요.</p>
             <div class="translator-controls">
               <label for="source-language">원본 언어
                 <select id="source-language" required></select>
@@ -234,23 +294,23 @@ Please take your seats.</textarea>
               </label>
               <label class="text-field">번역 결과
                 <textarea id="translated-text" rows="8" readonly placeholder="번역 결과가 여기에 표시됩니다."></textarea>
-                <span id="translation-status" class="field-hint" role="status">AI 설정에서 Gemini API 키를 등록해 주세요.</span>
+                <span id="translation-status" class="field-hint" role="status">Google 로그인 후 텍스트 번역 공급자 키를 등록해 주세요.</span>
               </label>
             </div>
             <div class="translate-actions">
               <p>API 키가 없다면 <a href="#ai-settings">AI 설정</a>에서 등록하세요.</p>
               <button id="translate-button" class="button button-primary" type="button" disabled>번역 테스트 <span aria-hidden="true">↗</span></button>
             </div>
-            <p class="security-note">이 데모는 서버를 거치지 않습니다. 입력한 자막은 브라우저에서 Google Gemini API로 직접 전송됩니다. 민감한 내용은 입력하지 마세요.</p>
+            <p class="security-note">입력한 텍스트는 인증된 Firebase 함수에서 선택된 공급자로 전송됩니다. 공급자 키는 브라우저로 반환하지 않지만 Firebase Functions 운영자는 서버에서 키를 사용할 수 있습니다.</p>
           </div>
           <aside class="recommendation-card">
-            <p class="eyebrow">AI 추천 · 초기 검토</p>
-            <h3>먼저 비교해 볼 조합</h3>
+            <p class="eyebrow">PROVIDER CAPABILITIES</p>
+            <h3>지원 공급자 조합</h3>
             <div class="recommendation-item">
               <span class="recommendation-number">01</span>
-              <div><strong>Google Gemini</strong><p>현재 연결된 변환 AI입니다. 음성 자막 생성과 번역에 AI 설정의 키를 사용합니다.</p></div>
+              <div><strong>Gemini · OpenAI · DeepL · Anthropic</strong><p>음성 자막 생성은 Gemini 또는 타임코드 응답을 지원하는 OpenAI 모델을 사용합니다. DeepL과 Anthropic은 텍스트 자막 번역에만 사용할 수 있습니다.</p></div>
             </div>
-            <div class="recommendation-foot">다른 AI 공급자는 연결이 확인된 뒤 선택할 수 있도록 추가할 예정입니다.</div>
+            <div class="recommendation-foot">서로 다른 단위의 usage는 합산하지 않습니다. 공급자 API 요금은 각 등록 키 소유자의 공급자 계정에 청구됩니다.</div>
           </aside>
         </div>
       </section>
@@ -260,12 +320,12 @@ Please take your seats.</textarea>
           <div><p class="eyebrow">PRODUCT DIRECTION</p><h2>제품 방향</h2></div>
         </div>
         <div class="roadmap-grid">
-          <article class="roadmap-card"><span>01</span><h3>웹/PWA부터</h3><p>로그인·충전·결제와 대시보드는 웹이 빠르고, 모바일 브라우저에서 바로 시험하기 좋습니다.</p></article>
-          <article class="roadmap-card"><span>02</span><h3>처리는 서버에서</h3><p>오디오 추출, 음성 인식, 번역, 작업 큐, 크레딧 차감은 API 서버에서 안전하게 처리합니다.</p></article>
-          <article class="roadmap-card"><span>03</span><h3>앱은 다음 단계</h3><p>오프라인 파일 관리와 더 넓은 코덱 지원이 필요하면 네이티브 앱을 추가합니다. 브라우저가 코덱을 스스로 설치할 수는 없습니다.</p></article>
+          <article class="roadmap-card"><span>01</span><h3>웹은 짧은 영상</h3><p>기존 브라우저 영상 작업 흐름을 유지하고, 기기에서 분할한 오디오만 Firebase 함수로 전송합니다.</p></article>
+          <article class="roadmap-card"><span>02</span><h3>Android는 대용량</h3><p>별도 Kotlin 앱에서 최대 4시간 작업, 첫 3분 우선 미리보기, 백그라운드 재개와 사용자 확정 후 SRT 저장을 목표로 합니다.</p></article>
+          <article class="roadmap-card"><span>03</span><h3>계정과 비용 분리</h3><p>Firebase UID와 키·코인 원장을 웹과 Android가 공유합니다. AI 공급자 사용료는 선택한 개인 키의 소유자에게 청구되고 Subly 코인은 별도로 정산됩니다.</p></article>
         </div>
       </section>
-      <footer class="footer">SUBLY · 사용성 검증용 프로토타입 <span>로그인 · PayPal · 서버 변환은 아직 연결되지 않았습니다.</span></footer>
+      <footer class="footer">SUBLY · Firebase 기반 프로토타입 <span>실사용 전 Firebase 웹 설정·Functions 배포·결제 가맹점 구성이 필요합니다.</span></footer>
     </main>
   </div>
 </body>

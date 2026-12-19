@@ -1,0 +1,30 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+
+      match /providerCredentials/{credentialId} {
+        allow read, write: if false;
+      }
+
+      match /providerSelections/{provider} {
+        allow read, write: if false;
+      }
+
+      match /creditLedger/{entryId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /providerUsage/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
